@@ -1,0 +1,4645 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ -d .git ]; then
+  ROOT="."
+  ZIP_TARGET="EcoPrintL3250.zip"
+  IN_REPO=1
+else
+  ROOT="EcoPrintL3250"
+  ZIP_TARGET="EcoPrintL3250.zip"
+  IN_REPO=0
+  mkdir -p "$ROOT"
+fi
+
+mkdir -p \
+  "$ROOT/.github/workflows" \
+  "$ROOT/Scripts" \
+  "$ROOT/Sources/App" \
+  "$ROOT/Sources/Models" \
+  "$ROOT/Sources/Engine" \
+  "$ROOT/Sources/Services" \
+  "$ROOT/Sources/Views/Components"
+
+# ==============================================================================
+# 1. .gitignore
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/.gitignore"
+.DS_Store
+*.xcodeproj
+build/
+DerivedData/
+Resources/Assets.xcassets/
+Resources/Info.plist
+EcoPrintL3250.zip
+setup.sh
+EOF_FILE
+
+# ==============================================================================
+# 2. project.yml (XcodeGen — iOS 26/27 SDK, Liquid Glass)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/project.yml"
+name: EcoPrintL3250
+options:
+  bundleIdPrefix: com.ecoprint
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "27.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+targets:
+  EcoPrintL3250:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources
+      - path: Resources
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ecoprint.l3250
+        PRODUCT_NAME: EcoPrintL3250
+        INFOPLIST_KEY_CFBundleDisplayName: "EcoPrint L3250"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        DEVELOPMENT_TEAM: ""
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: "EcoPrint L3250"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen:
+          UIColorName: ""
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: "Для быстрого поиска и прямой печати на принтере Epson L3250 по Wi-Fi и Wi-Fi Direct."
+        NSBonjourServices:
+          - "_pdl-datastream._tcp"
+          - "_printer._tcp"
+          - "_http._tcp"
+          - "_ipp._tcp"
+        NSCameraUsageDescription: "Для сканирования документов и QR-кода Wi-Fi Direct с листа настроек Epson L3250."
+        NSPhotoLibraryUsageDescription: "Для выбора фотографий из галереи для печати на Epson L3250."
+        NSPhotoLibraryAddUsageDescription: "Для сохранения отсканированных документов в медиатеку."
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoads: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: "PDF Document"
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - "com.adobe.pdf"
+          - CFBundleTypeName: "Image"
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - "public.image"
+          - CFBundleTypeName: "Office & Text Documents"
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - "org.openxmlformats.wordprocessingml.document"
+              - "org.openxmlformats.spreadsheetml.sheet"
+              - "org.openxmlformats.presentationml.presentation"
+              - "public.plain-text"
+              - "public.rtf"
+              - "public.html"
+EOF_FILE
+
+# ==============================================================================
+# 3. .github/workflows/build-ipa.yml (GitHub Actions Xcode 27)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/.github/workflows/build-ipa.yml"
+name: Build EcoPrint L3250 IPA (iOS 27)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & SDK version
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Generate AppIcon & Asset Catalog
+        run: swift Scripts/generate_icon.swift
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Unsigned iOS App (iOS 27 SDK)
+        run: |
+          xcodebuild \
+            -project EcoPrintL3250.xcodeproj \
+            -scheme EcoPrintL3250 \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/EcoPrintL3250.app build/ipa/Payload/
+          cd build/ipa
+          zip -r -9 ../../EcoPrintL3250-iOS27.ipa Payload
+          ls -lh ../../EcoPrintL3250-iOS27.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EcoPrintL3250-iOS27-IPA
+          path: EcoPrintL3250-iOS27.ipa
+          retention-days: 30
+EOF_FILE
+
+# ==============================================================================
+# 4. Scripts/generate_icon.swift
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Scripts/generate_icon.swift"
+import AppKit
+import Foundation
+
+let fm = FileManager.default
+let assetsDir = "Resources/Assets.xcassets"
+let iconDir = "\(assetsDir)/AppIcon.appiconset"
+let accentDir = "\(assetsDir)/AccentColor.colorset"
+
+try fm.createDirectory(atPath: iconDir, withIntermediateDirectories: true)
+try fm.createDirectory(atPath: accentDir, withIntermediateDirectories: true)
+
+let rootJSON = """
+{
+  "info" : { "author" : "xcode", "version" : 1 }
+}
+"""
+try rootJSON.write(toFile: "\(assetsDir)/Contents.json", atomically: true, encoding: .utf8)
+
+let accentJSON = """
+{
+  "colors" : [
+    {
+      "color" : {
+        "color-space" : "srgb",
+        "components" : {
+          "alpha" : "1.000",
+          "blue" : "0.950",
+          "green" : "0.470",
+          "red" : "0.060"
+        }
+      },
+      "idiom" : "universal"
+    }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}
+"""
+try accentJSON.write(toFile: "\(accentDir)/Contents.json", atomically: true, encoding: .utf8)
+
+let iconJSON = """
+{
+  "images" : [
+    {
+      "filename" : "AppIcon-1024.png",
+      "idiom" : "universal",
+      "platform" : "ios",
+      "size" : "1024x1024"
+    }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}
+"""
+try iconJSON.write(toFile: "\(iconDir)/Contents.json", atomically: true, encoding: .utf8)
+
+let size = 1024
+guard let rep = NSBitmapImageRep(
+    bitmapDataPlanes: nil,
+    pixelsWide: size,
+    pixelsHigh: size,
+    bitsPerSample: 8,
+    samplesPerPixel: 4,
+    hasAlpha: true,
+    isPlanar: false,
+    colorSpaceName: .deviceRGB,
+    bytesPerRow: 0,
+    bitsPerPixel: 0
+) else {
+    fatalError("Failed to allocate bitmap")
+}
+
+NSGraphicsContext.saveGraphicsState()
+guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
+    fatalError("Failed to create NSGraphicsContext")
+}
+NSGraphicsContext.current = ctx
+let cg = ctx.cgContext
+
+let rect = CGRect(x: 0, y: 0, width: size, height: size)
+let bgColors = [
+    NSColor(calibratedRed: 0.04, green: 0.24, blue: 0.68, alpha: 1.0).cgColor,
+    NSColor(calibratedRed: 0.05, green: 0.56, blue: 0.92, alpha: 1.0).cgColor,
+    NSColor(calibratedRed: 0.14, green: 0.78, blue: 0.88, alpha: 1.0).cgColor
+] as CFArray
+let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: bgColors, locations: [0, 0.55, 1])!
+cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: size), end: CGPoint(x: size, y: 0), options: [])
+
+// Subtle Liquid Glass specular highlight
+cg.setFillColor(NSColor(calibratedWhite: 1.0, alpha: 0.14).cgColor)
+cg.fillEllipse(in: CGRect(x: -140, y: 520, width: 920, height: 680))
+
+// Top paper feed sheet
+let topPaper = NSBezierPath(roundedRect: NSRect(x: 312, y: 610, width: 400, height: 220), xRadius: 36, yRadius: 36)
+NSColor(calibratedWhite: 0.97, alpha: 0.95).setFill()
+topPaper.fill()
+
+// Printer body
+let body = NSBezierPath(roundedRect: NSRect(x: 164, y: 310, width: 696, height: 356), xRadius: 86, yRadius: 86)
+NSColor(calibratedWhite: 1.0, alpha: 0.94).setFill()
+body.fill()
+
+// Dark front slot
+let slot = NSBezierPath(roundedRect: NSRect(x: 248, y: 368, width: 528, height: 64), xRadius: 32, yRadius: 32)
+NSColor(calibratedRed: 0.08, green: 0.16, blue: 0.30, alpha: 0.88).setFill()
+slot.fill()
+
+// Output printed sheet
+let outPaper = NSBezierPath(roundedRect: NSRect(x: 300, y: 170, width: 424, height: 230), xRadius: 34, yRadius: 34)
+NSColor.white.setFill()
+outPaper.fill()
+NSColor(calibratedWhite: 0.0, alpha: 0.08).setStroke()
+outPaper.lineWidth = 6
+outPaper.stroke()
+
+// EcoTank CMYK ink bars on printer right side
+let inkColors: [NSColor] = [
+    NSColor(calibratedRed: 0.05, green: 0.68, blue: 0.94, alpha: 1.0),
+    NSColor(calibratedRed: 0.92, green: 0.12, blue: 0.56, alpha: 1.0),
+    NSColor(calibratedRed: 0.98, green: 0.78, blue: 0.05, alpha: 1.0),
+    NSColor(calibratedRed: 0.12, green: 0.14, blue: 0.18, alpha: 1.0)
+]
+for (idx, col) in inkColors.enumerated() {
+    let x = 672 + idx * 34
+    let tank = NSBezierPath(roundedRect: NSRect(x: x, y: 505, width: 22, height: 92), xRadius: 11, yRadius: 11)
+    col.setFill()
+    tank.fill()
+}
+
+// Photo stripes on output sheet
+let barColors: [NSColor] = [
+    NSColor(calibratedRed: 0.08, green: 0.52, blue: 0.95, alpha: 0.85),
+    NSColor(calibratedRed: 0.18, green: 0.76, blue: 0.82, alpha: 0.85),
+    NSColor(calibratedRed: 0.82, green: 0.88, blue: 0.94, alpha: 1.0)
+]
+for (idx, col) in barColors.enumerated() {
+    let y = 310 - idx * 46
+    let w: CGFloat = idx == 2 ? 210 : 320
+    let line = NSBezierPath(roundedRect: NSRect(x: 352, y: CGFloat(y), width: w, height: 24), xRadius: 12, yRadius: 12)
+    col.setFill()
+    line.fill()
+}
+
+NSGraphicsContext.restoreGraphicsState()
+
+guard let png = rep.representation(using: .png, properties: [:]) else {
+    fatalError("Failed to encode PNG")
+}
+try png.write(to: URL(fileURLWithPath: "\(iconDir)/AppIcon-1024.png"))
+print("Generated AppIcon-1024.png and Asset Catalog successfully.")
+EOF_FILE
+
+# ==============================================================================
+# 5. Sources/App/EcoPrintL3250App.swift
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/App/EcoPrintL3250App.swift"
+import SwiftUI
+
+@main
+struct EcoPrintL3250App: App {
+    @StateObject private var manager = PrinterManager()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environmentObject(manager)
+                .onOpenURL { url in
+                    manager.importIncomingURL(url)
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .active {
+                        manager.handleAppBecameActive()
+                    }
+                }
+        }
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 6. Sources/Models/PrinterModels.swift
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Models/PrinterModels.swift"
+import Foundation
+import PDFKit
+import UIKit
+
+enum AppTab: Hashable {
+    case home
+    case studio
+    case connect
+    case maintenance
+}
+
+enum ConnectionTransport: String, Codable, CaseIterable, Identifiable {
+    case raw9100 = "RAW TCP 9100"
+    case lpr515 = "LPR 515"
+
+    var id: String { rawValue }
+    var port: UInt16 {
+        switch self {
+        case .raw9100: return 9100
+        case .lpr515: return 515
+        }
+    }
+}
+
+enum PrinterConnectionState: Equatable {
+    case disconnected
+    case searching
+    case connecting
+    case connected
+    case printing(progress: Double, status: String)
+    case error(String)
+
+    var isPrinting: Bool {
+        if case .printing = self { return true }
+        return false
+    }
+
+    var isConnected: Bool {
+        switch self {
+        case .connected, .printing: return true
+        default: return false
+        }
+    }
+}
+
+struct DiscoveredPrinter: Identifiable, Hashable, Codable {
+    let id: String
+    var name: String
+    var host: String
+    var port: UInt16
+    var isWiFiDirect: Bool
+    var source: String
+    var latencyMs: Int?
+
+    init(
+        name: String,
+        host: String,
+        port: UInt16 = 9100,
+        isWiFiDirect: Bool = false,
+        source: String = "Сеть",
+        latencyMs: Int? = nil
+    ) {
+        self.id = "\(host):\(port)"
+        self.name = name
+        self.host = host
+        self.port = port
+        self.isWiFiDirect = isWiFiDirect
+        self.source = source
+        self.latencyMs = latencyMs
+    }
+}
+
+struct WiFiDirectConfig: Codable, Equatable {
+    var ssid: String = "DIRECT-XXXXXXXX-L3250 Series"
+    var password: String = ""
+
+    static func parseQRCode(_ payload: String) -> WiFiDirectConfig? {
+        // Format: WIFI:T:WPA;S:DIRECT-12345678-L3250 Series;P:12345678;;
+        guard payload.uppercased().hasPrefix("WIFI:") else { return nil }
+        let body = String(payload.dropFirst(5))
+        var ssid = ""
+        var pass = ""
+        for token in body.split(separator: ";") {
+            if token.hasPrefix("S:") {
+                ssid = String(token.dropFirst(2))
+            } else if token.hasPrefix("P:") {
+                pass = String(token.dropFirst(2))
+            }
+        }
+        guard !ssid.isEmpty else { return nil }
+        return WiFiDirectConfig(ssid: ssid, password: pass)
+    }
+}
+
+struct PrintableItem: Identifiable {
+    enum Kind {
+        case image(UIImage)
+        case pdf(PDFDocument)
+    }
+
+    let id = UUID()
+    let title: String
+    let kind: Kind
+    let thumbnail: UIImage
+    let pageCount: Int
+    let sourceURL: URL?
+
+    init(title: String, image: UIImage, sourceURL: URL? = nil) {
+        let normalized = image.normalizedUp()
+        self.title = title
+        self.kind = .image(normalized)
+        self.thumbnail = normalized.downscaledThumbnail(maxSide: 220)
+        self.pageCount = 1
+        self.sourceURL = sourceURL
+    }
+
+    init(title: String, pdf: PDFDocument, sourceURL: URL? = nil) {
+        self.title = title
+        self.kind = .pdf(pdf)
+        self.pageCount = max(1, pdf.pageCount)
+        self.sourceURL = sourceURL
+        if let first = pdf.page(at: 0) {
+            self.thumbnail = first.thumbnail(of: CGSize(width: 200, height: 260), for: .mediaBox)
+        } else {
+            self.thumbnail = UIImage(systemName: "doc.fill") ?? UIImage()
+        }
+    }
+}
+
+enum SourcePage {
+    case image(UIImage)
+    case pdfPage(PDFPage)
+
+    var naturalSize: CGSize {
+        switch self {
+        case .image(let img):
+            return CGSize(width: max(1, img.size.width * img.scale), height: max(1, img.size.height * img.scale))
+        case .pdfPage(let page):
+            let rect = page.bounds(for: .mediaBox)
+            let rot = page.rotation % 360
+            if rot == 90 || rot == 270 {
+                return CGSize(width: max(1, rect.height), height: max(1, rect.width))
+            }
+            return CGSize(width: max(1, rect.width), height: max(1, rect.height))
+        }
+    }
+}
+
+struct PrintJobLog: Identifiable {
+    enum Level: String {
+        case info = "INFO"
+        case ok = "OK"
+        case warn = "WARN"
+        case error = "ERR"
+    }
+
+    let id = UUID()
+    let timestamp = Date()
+    let level: Level
+    let message: String
+}
+
+struct DuplexPendingState: Identifiable {
+    let id = UUID()
+    let evenSheetIndices: [Int]
+    let totalSheets: Int
+    let settingsSnapshot: PrintSettings
+}
+
+extension UIImage {
+    func normalizedUp() -> UIImage {
+        if imageOrientation == .up { return self }
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    func downscaledThumbnail(maxSide: CGFloat) -> UIImage {
+        let ratio = min(maxSide / max(1, size.width), maxSide / max(1, size.height), 1.0)
+        let target = CGSize(width: max(1, size.width * ratio), height: max(1, size.height * ratio))
+        let renderer = UIGraphicsImageRenderer(size: target)
+        return renderer.image { _ in
+            draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 7. Sources/Models/PrintSettings.swift
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Models/PrintSettings.swift"
+import Foundation
+
+enum PaperSize: String, CaseIterable, Identifiable, Codable {
+    case a4
+    case a5
+    case a6
+    case b5
+    case photo10x15
+    case photo13x18
+    case photo9x13
+    case wide16x9
+    case letter
+    case legal
+    case envDL
+    case envC6
+    case env10
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .a4: return "A4 (210 × 297 мм)"
+        case .a5: return "A5 (148 × 210 мм)"
+        case .a6: return "A6 (105 × 148 мм)"
+        case .b5: return "B5 (182 × 257 мм)"
+        case .photo10x15: return "10 × 15 см (4×6\")"
+        case .photo13x18: return "13 × 18 см (5×7\")"
+        case .photo9x13: return "9 × 13 см (3.5×5\")"
+        case .wide16x9: return "16:9 Wide (102 × 181 мм)"
+        case .letter: return "Letter (216 × 279 мм)"
+        case .legal: return "Legal (216 × 356 мм)"
+        case .envDL: return "Конверт DL (110 × 220 мм)"
+        case .envC6: return "Конверт C6 (114 × 162 мм)"
+        case .env10: return "Конверт #10 (105 × 241 мм)"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .a4: return "A4"
+        case .a5: return "A5"
+        case .a6: return "A6"
+        case .b5: return "B5"
+        case .photo10x15: return "10×15"
+        case .photo13x18: return "13×18"
+        case .photo9x13: return "9×13"
+        case .wide16x9: return "16:9"
+        case .letter: return "Letter"
+        case .legal: return "Legal"
+        case .envDL: return "DL"
+        case .envC6: return "C6"
+        case .env10: return "#10"
+        }
+    }
+
+    var widthMM: Double {
+        switch self {
+        case .a4: return 210.0
+        case .a5: return 148.0
+        case .a6: return 105.0
+        case .b5: return 182.0
+        case .photo10x15: return 101.6
+        case .photo13x18: return 127.0
+        case .photo9x13: return 89.0
+        case .wide16x9: return 101.6
+        case .letter: return 215.9
+        case .legal: return 215.9
+        case .envDL: return 110.0
+        case .envC6: return 114.0
+        case .env10: return 104.8
+        }
+    }
+
+    var heightMM: Double {
+        switch self {
+        case .a4: return 297.0
+        case .a5: return 210.0
+        case .a6: return 148.0
+        case .b5: return 257.0
+        case .photo10x15: return 152.4
+        case .photo13x18: return 177.8
+        case .photo9x13: return 127.0
+        case .wide16x9: return 180.6
+        case .letter: return 279.4
+        case .legal: return 355.6
+        case .envDL: return 220.0
+        case .envC6: return 162.0
+        case .env10: return 241.3
+        }
+    }
+
+    var recommendedBorderlessOnL3250: Bool {
+        switch self {
+        case .photo10x15, .photo9x13, .wide16x9: return true
+        default: return false
+        }
+    }
+}
+
+enum MediaType: String, CaseIterable, Identifiable, Codable {
+    case plain
+    case matte
+    case glossy
+    case premiumGlossy
+    case semiGloss
+    case ultraGlossy
+    case envelope
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .plain: return "Обычная бумага"
+        case .matte: return "Матовая фотобумага"
+        case .glossy: return "Глянцевая фотобумага"
+        case .premiumGlossy: return "Премиум глянец (Epson)"
+        case .semiGloss: return "Полуглянцевая"
+        case .ultraGlossy: return "Ультраглянцевая"
+        case .envelope: return "Конверт"
+        }
+    }
+
+    /// Epson ESC/P-R MTID byte
+    var escprMTID: UInt8 {
+        switch self {
+        case .plain: return 0x00
+        case .matte: return 0x05
+        case .glossy: return 0x06
+        case .premiumGlossy: return 0x0B
+        case .semiGloss: return 0x0C
+        case .ultraGlossy: return 0x0D
+        case .envelope: return 0x11
+        }
+    }
+}
+
+enum PrintQuality: String, CaseIterable, Identifiable, Codable {
+    case draft
+    case standard
+    case high
+    case photoMax
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .draft: return "Черновик (быстро)"
+        case .standard: return "Стандарт (360 dpi)"
+        case .high: return "Высокое (360 dpi)"
+        case .photoMax: return "Фото Максимум (720 dpi)"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .draft: return "Черновик"
+        case .standard: return "Стандарт"
+        case .high: return "Высокое"
+        case .photoMax: return "720 dpi"
+        }
+    }
+
+    var dpi: Int {
+        switch self {
+        case .draft, .standard, .high: return 360
+        case .photoMax: return 720
+        }
+    }
+
+    var escprMQID: UInt8 {
+        switch self {
+        case .draft: return 0
+        case .standard: return 1
+        case .high, .photoMax: return 2
+        }
+    }
+
+    /// 0 = 360 dpi, 1 = 720 dpi
+    var escprIR: UInt8 {
+        dpi == 720 ? 1 : 0
+    }
+
+    /// 0 = Bidirectional (fast), 1 = Unidirectional (sharpest photo)
+    var escprPD: UInt8 {
+        self == .photoMax ? 1 : 0
+    }
+}
+
+enum ColorMode: String, CaseIterable, Identifiable, Codable {
+    case color
+    case monochrome
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .color: return "Цветная"
+        case .monochrome: return "Ч/Б (только чёрные чернила)"
+        }
+    }
+
+    var escprCM: UInt8 {
+        self == .color ? 0x00 : 0x01
+    }
+}
+
+enum PaperOrientation: String, CaseIterable, Identifiable, Codable {
+    case auto
+    case portrait
+    case landscape
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: return "Авто"
+        case .portrait: return "Книжная"
+        case .landscape: return "Альбомная"
+        }
+    }
+}
+
+enum ScaleMode: String, CaseIterable, Identifiable, Codable {
+    case fit
+    case fill
+    case actual100
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .fit: return "Вписать целиком"
+        case .fill: return "Заполнить лист"
+        case .actual100: return "Оригинал 100%"
+        }
+    }
+}
+
+enum PageLayout: String, CaseIterable, Identifiable, Codable {
+    case single
+    case twoUp
+    case fourUp
+    case id3x4
+    case id35x45
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .single: return "1 на листе"
+        case .twoUp: return "2 на листе"
+        case .fourUp: return "4 на листе (коллаж)"
+        case .id3x4: return "Фото на документы 3×4 см"
+        case .id35x45: return "Фото на паспорт 3.5×4.5 см"
+        }
+    }
+
+    var pagesPerSheet: Int {
+        switch self {
+        case .single, .id3x4, .id35x45: return 1
+        case .twoUp: return 2
+        case .fourUp: return 4
+        }
+    }
+
+    var isIDPhoto: Bool {
+        self == .id3x4 || self == .id35x45
+    }
+}
+
+enum PageRangeMode: String, CaseIterable, Identifiable, Codable {
+    case all
+    case custom
+
+    var id: String { rawValue }
+    var displayName: String { self == .all ? "Все страницы" : "Выбранные" }
+}
+
+struct PrintSettings: Codable, Equatable {
+    var paperSize: PaperSize = .a4
+    var mediaType: MediaType = .plain
+    var quality: PrintQuality = .standard
+    var colorMode: ColorMode = .color
+    var orientation: PaperOrientation = .auto
+    var borderless: Bool = false
+    var marginMM: Double = 3.0
+    var scaleMode: ScaleMode = .fit
+    var layout: PageLayout = .single
+    var copies: Int = 1
+    var pageRangeMode: PageRangeMode = .all
+    var customPageRange: String = ""
+    var reverseOrder: Bool = false
+    var manualDuplex: Bool = false
+
+    // Image adjustments
+    var brightness: Double = 0.0   // -50 ... 50
+    var contrast: Double = 0.0     // -50 ... 50
+    var saturation: Double = 0.0   // -50 ... 50
+    var autoEnhance: Bool = false
+    var rotationQuarterTurns: Int = 0
+    var mirrorHorizontal: Bool = false
+
+    static var fastDocument: PrintSettings {
+        var s = PrintSettings()
+        s.paperSize = .a4
+        s.mediaType = .plain
+        s.quality = .standard
+        s.colorMode = .color
+        s.scaleMode = .fit
+        return s
+    }
+
+    static var monoDocument: PrintSettings {
+        var s = PrintSettings()
+        s.paperSize = .a4
+        s.mediaType = .plain
+        s.quality = .standard
+        s.colorMode = .monochrome
+        s.scaleMode = .fit
+        return s
+    }
+
+    static var photo10x15: PrintSettings {
+        var s = PrintSettings()
+        s.paperSize = .photo10x15
+        s.mediaType = .premiumGlossy
+        s.quality = .photoMax
+        s.colorMode = .color
+        s.borderless = true
+        s.marginMM = 0
+        s.scaleMode = .fill
+        s.autoEnhance = true
+        return s
+    }
+
+    static var idPhotoPreset: PrintSettings {
+        var s = PrintSettings()
+        s.paperSize = .photo10x15
+        s.mediaType = .glossy
+        s.quality = .photoMax
+        s.colorMode = .color
+        s.borderless = false
+        s.marginMM = 4.0
+        s.layout = .id3x4
+        s.scaleMode = .fill
+        return s
+    }
+
+    var effectiveMarginMM: Double {
+        borderless ? 0.0 : max(0.0, min(25.0, marginMM))
+    }
+
+    func resolvedSourcePageIndices(totalPages: Int) -> [Int] {
+        guard totalPages > 0 else { return [] }
+        var indices: [Int]
+        if pageRangeMode == .all || customPageRange.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            indices = Array(0..<totalPages)
+        } else {
+            var set = Set<Int>()
+            let parts = customPageRange.split(separator: ",")
+            for raw in parts {
+                let token = raw.trimmingCharacters(in: .whitespaces)
+                if token.contains("-") {
+                    let bounds = token.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                    if bounds.count == 2 {
+                        let lo = max(1, min(bounds[0], bounds[1]))
+                        let hi = min(totalPages, max(bounds[0], bounds[1]))
+                        if lo <= hi {
+                            for p in lo...hi { set.insert(p - 1) }
+                        }
+                    }
+                } else if let p = Int(token), p >= 1 && p <= totalPages {
+                    set.insert(p - 1)
+                }
+            }
+            indices = set.isEmpty ? Array(0..<totalPages) : set.sorted()
+        }
+        if reverseOrder {
+            indices.reverse()
+        }
+        return indices
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 8. Sources/Engine/ESCPRProtocol.swift (Native Seiko Epson ESC/P-R + REMOTE1)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Engine/ESCPRProtocol.swift"
+import Foundation
+
+struct ESCPRJobGeometry {
+    let dpi: Int
+    let paperWidthPx: Int
+    let paperHeightPx: Int
+    let marginTopPx: Int
+    let marginLeftPx: Int
+    let printableWidthPx: Int
+    let printableHeightPx: Int
+}
+
+enum ESCPRProtocol {
+    // IEEE 1284.4 exit packet mode header required by Epson EcoTank L3250
+    private static let exitPacketModeHeader: Data = {
+        var d = Data([0x00, 0x00, 0x00, 0x1B, 0x01])
+        d.append(Data("@EJL 1284.4\n@EJL     \n".utf8))
+        return d
+    }()
+
+    private static let initPrinter = Data([0x1B, 0x40]) // ESC @
+    private static let enterRemote1: Data = {
+        var d = Data([0x1B, 0x28, 0x52, 0x08, 0x00, 0x00])
+        d.append(Data("REMOTE1".utf8))
+        return d
+    }()
+    private static let exitRemote1 = Data([0x1B, 0x00, 0x00, 0x00])
+
+    private static let enterESCPR: Data = {
+        var d = Data([0x1B, 0x28, 0x52, 0x06, 0x00, 0x00])
+        d.append(Data("ESCPR".utf8))
+        return d
+    }()
+
+    static func computeGeometry(settings: PrintSettings) -> ESCPRJobGeometry {
+        let dpi = settings.quality.dpi
+        let mmToInch = 1.0 / 25.4
+        let paperW = max(16, Int(ceil(settings.paperSize.widthMM * mmToInch * Double(dpi))))
+        let paperH = max(16, Int(ceil(settings.paperSize.heightMM * mmToInch * Double(dpi))))
+
+        let marginMM = settings.effectiveMarginMM
+        let marginPx = Int(floor(marginMM * mmToInch * Double(dpi)))
+        let printableW = max(16, paperW - marginPx * 2)
+        let printableH = max(16, paperH - marginPx * 2)
+
+        return ESCPRJobGeometry(
+            dpi: dpi,
+            paperWidthPx: paperW,
+            paperHeightPx: paperH,
+            marginTopPx: marginPx,
+            marginLeftPx: marginPx,
+            printableWidthPx: printableW,
+            printableHeightPx: printableH
+        )
+    }
+
+    // MARK: - ESC/P-R Print Job Packets
+
+    static func buildJobStart(jobName: String, settings: PrintSettings, geometry: ESCPRJobGeometry) -> Data {
+        var out = Data()
+        out.append(exitPacketModeHeader)
+        out.append(initPrinter)
+
+        // REMOTE1 job prologue
+        out.append(enterRemote1)
+        out.append(remote1TimeInit())
+        out.append(remote1Command("JS", payload: Data([0x00, 0x00, 0x00, 0x00])))
+
+        let cleanName = String(jobName.unicodeScalars.filter { $0.isASCII }.prefix(32))
+        var jh = Data([0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        jh.append(Data((cleanName.isEmpty ? "EcoPrintL3250" : cleanName).utf8))
+        out.append(remote1Command("JH", payload: jh))
+
+        out.append(remote1Command("HD", payload: Data([0x00, 0x00, 0x01])))
+        // Rear sheet feeder (standard on EcoTank L3250)
+        out.append(remote1Command("PP", payload: Data([0x00, 0x01, 0xFF])))
+        out.append(remote1Command("DP", payload: Data([0x00, 0x00])))
+        out.append(exitRemote1)
+
+        // Enter ESC/P-R Raster Mode
+        out.append(enterESCPR)
+
+        // setq: mediaType, quality, colorMode, brightness(0), contrast(0), saturation(0), fullcolor(0), paletteLen(0)
+        // Note: image brightness/contrast/saturation are already baked in WYSIWYG raster renderer
+        var setq = Data()
+        setq.append(settings.mediaType.escprMTID)
+        setq.append(settings.quality.escprMQID)
+        setq.append(settings.colorMode.escprCM)
+        setq.append(0x00) // brightness
+        setq.append(0x00) // contrast
+        setq.append(0x00) // saturation
+        setq.append(0x00) // CP_FULLCOLOR (24-bit RGB)
+        setq.appendUInt16BE(0) // palette length = 0
+        out.append(escprCommand(cmd: 0x71, code: "setq", payload: setq)) // 'q'
+
+        // setj: >LLHHLLBB (paperW, paperH, marginTop, marginLeft, printableW, printableH, ir, pd)
+        var setj = Data()
+        setj.appendUInt32BE(UInt32(geometry.paperWidthPx))
+        setj.appendUInt32BE(UInt32(geometry.paperHeightPx))
+        setj.appendUInt16BE(UInt16(min(geometry.marginTopPx, Int(UInt16.max))))
+        setj.appendUInt16BE(UInt16(min(geometry.marginLeftPx, Int(UInt16.max))))
+        setj.appendUInt32BE(UInt32(geometry.printableWidthPx))
+        setj.appendUInt32BE(UInt32(geometry.printableHeightPx))
+        setj.append(settings.quality.escprIR)
+        setj.append(settings.quality.escprPD)
+        out.append(escprCommand(cmd: 0x6A, code: "setj", payload: setj)) // 'j'
+
+        return out
+    }
+
+    static func buildPageStart(pageNumber: Int) -> Data {
+        var out = Data()
+        out.append(escprCommand(cmd: 0x70, code: "sttp", payload: Data())) // 'p'
+        let clamped = UInt8(max(1, min(99, pageNumber)))
+        out.append(escprCommand(cmd: 0x70, code: "setn", payload: Data([clamped])))
+        return out
+    }
+
+    /// Encodes a single packed 24-bit RGB scanline into ESC/P-R `dsnd` packet.
+    /// Returns `nil` for completely blank white lines so the L3250 skips whitespace at full speed.
+    static func buildScanline(rgbLine: UnsafePointer<UInt8>, pixelCount: Int, y: Int) -> Data? {
+        guard pixelCount > 0, y <= Int(UInt16.max) else { return nil }
+        let rawByteCount = pixelCount * 3
+
+        // Fast check for pure white line (skip white margins/empty areas)
+        var hasInk = false
+        for i in 0..<rawByteCount {
+            if rgbLine[i] < 254 {
+                hasInk = true
+                break
+            }
+        }
+        guard hasInk else { return nil }
+
+        let compressed = packBitsRGB(rgbLine, pixelCount: pixelCount)
+        let useCompression = compressed.count < rawByteCount && compressed.count <= Int(UInt16.max)
+
+        let lineBytes: Data
+        let cmode: UInt8
+        if useCompression {
+            lineBytes = compressed
+            cmode = 1
+        } else {
+            let safeCount = min(rawByteCount, Int(UInt16.max))
+            lineBytes = Data(bytes: rgbLine, count: safeCount)
+            cmode = 0
+        }
+
+        var payload = Data(capacity: 7 + lineBytes.count)
+        payload.appendUInt16BE(0) // xOffset
+        payload.appendUInt16BE(UInt16(y))
+        payload.append(cmode)
+        payload.appendUInt16BE(UInt16(lineBytes.count))
+        payload.append(lineBytes)
+
+        return escprCommand(cmd: 0x64, code: "dsnd", payload: payload) // 'd'
+    }
+
+    static func buildPageEnd(pagesRemaining: Int) -> Data {
+        let rem = UInt8(max(0, min(99, pagesRemaining)))
+        return escprCommand(cmd: 0x70, code: "endp", payload: Data([rem]))
+    }
+
+    static func buildJobEnd() -> Data {
+        var out = Data()
+        out.append(escprCommand(cmd: 0x6A, code: "endj", payload: Data()))
+        out.append(initPrinter)
+        out.append(enterRemote1)
+        out.append(remote1Command("LD", payload: Data()))
+        out.append(remote1Command("JE", payload: Data([0x00])))
+        out.append(exitRemote1)
+        return out
+    }
+
+    // MARK: - Epson L3250 Maintenance Commands (REMOTE1)
+
+    static func buildNozzleCheck() -> Data {
+        var out = Data()
+        out.append(exitPacketModeHeader)
+        out.append(initPrinter)
+        out.append(enterRemote1)
+        out.append(remote1Command("NC", payload: Data([0x00, 0x00])))
+        out.append(remote1Command("LD", payload: Data()))
+        out.append(exitRemote1)
+        return out
+    }
+
+    static func buildHeadCleaning() -> Data {
+        var out = Data()
+        out.append(exitPacketModeHeader)
+        out.append(initPrinter)
+        out.append(enterRemote1)
+        out.append(remote1Command("CH", payload: Data([0x00, 0x00])))
+        out.append(remote1Command("LD", payload: Data()))
+        out.append(exitRemote1)
+        return out
+    }
+
+    // MARK: - Helpers & 3-Byte PackBits RLE
+
+    private static func escprCommand(cmd: UInt8, code: String, payload: Data) -> Data {
+        var d = Data(capacity: 10 + payload.count)
+        d.append(0x1B)
+        d.append(cmd)
+        d.appendUInt32LE(UInt32(payload.count))
+        d.append(Data(code.utf8))
+        d.append(payload)
+        return d
+    }
+
+    private static func remote1Command(_ code: String, payload: Data) -> Data {
+        var d = Data(capacity: 4 + payload.count)
+        d.append(Data(code.utf8))
+        d.appendUInt16LE(UInt16(payload.count))
+        d.append(payload)
+        return d
+    }
+
+    private static func remote1TimeInit() -> Data {
+        let cal = Calendar.current
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date())
+        let year = UInt16(c.year ?? 2026)
+        var payload = Data()
+        payload.append(0x00)
+        payload.append(UInt8((year >> 8) & 0xFF))
+        payload.append(UInt8(year & 0xFF))
+        payload.append(UInt8(c.month ?? 1))
+        payload.append(UInt8(c.day ?? 1))
+        payload.append(UInt8(c.hour ?? 0))
+        payload.append(UInt8(c.minute ?? 0))
+        payload.append(UInt8(c.second ?? 0))
+        return remote1Command("TI", payload: payload)
+    }
+
+    /// PackBits Run-Length Encoding on 3-byte RGB pixels (standard ESC/P-R cmode=1)
+    private static func packBitsRGB(_ ptr: UnsafePointer<UInt8>, pixelCount: Int) -> Data {
+        var out = Data()
+        out.reserveCapacity(pixelCount)
+        var i = 0
+
+        @inline(__always)
+        func pixelsEqual(_ a: Int, _ b: Int) -> Bool {
+            let pa = a * 3
+            let pb = b * 3
+            return ptr[pa] == ptr[pb] && ptr[pa + 1] == ptr[pb + 1] && ptr[pa + 2] == ptr[pb + 2]
+        }
+
+        while i < pixelCount {
+            // Check for run of identical 3-byte pixels
+            var run = 1
+            while i + run < pixelCount && run < 128 && pixelsEqual(i, i + run) {
+                run += 1
+            }
+
+            if run >= 2 {
+                let ctrl = UInt8(bitPattern: Int8(-(run - 1)))
+                out.append(ctrl)
+                let p = i * 3
+                out.append(ptr[p])
+                out.append(ptr[p + 1])
+                out.append(ptr[p + 2])
+                i += run
+            } else {
+                // Literal sequence
+                let litStart = i
+                var litCount = 1
+                i += 1
+                while i < pixelCount && litCount < 128 {
+                    if i + 1 < pixelCount && pixelsEqual(i, i + 1) {
+                        break
+                    }
+                    litCount += 1
+                    i += 1
+                }
+                out.append(UInt8(litCount - 1))
+                out.append(ptr.advanced(by: litStart * 3), count: litCount * 3)
+            }
+        }
+        return out
+    }
+}
+
+private extension Data {
+    mutating func appendUInt16BE(_ v: UInt16) {
+        var be = v.bigEndian
+        Swift.withUnsafeBytes(of: &be) { append(contentsOf: $0) }
+    }
+
+    mutating func appendUInt16LE(_ v: UInt16) {
+        var le = v.littleEndian
+        Swift.withUnsafeBytes(of: &le) { append(contentsOf: $0) }
+    }
+
+    mutating func appendUInt32BE(_ v: UInt32) {
+        var be = v.bigEndian
+        Swift.withUnsafeBytes(of: &be) { append(contentsOf: $0) }
+    }
+
+    mutating func appendUInt32LE(_ v: UInt32) {
+        var le = v.littleEndian
+        Swift.withUnsafeBytes(of: &le) { append(contentsOf: $0) }
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 9. Sources/Engine/PrinterTransport.swift (Wi-Fi Bound RAW 9100 / LPR / ENPC / Bonjour)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Engine/PrinterTransport.swift"
+import Darwin
+import Foundation
+import Network
+
+enum PrinterTransportError: LocalizedError {
+    case connectionFailed(String)
+    case timeout
+    case cancelled
+    case lprRejected(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .connectionFailed(let msg): return "Ошибка соединения с принтером: \(msg)"
+        case .timeout: return "Принтер Epson L3250 не ответил вовремя. Проверьте Wi-Fi."
+        case .cancelled: return "Печать отменена пользователем."
+        case .lprRejected(let msg): return "LPR-сервер отклонил задание: \(msg)"
+        }
+    }
+}
+
+final class PrinterTransport {
+    static let wifiDirectIP = "192.168.223.1"
+
+    /// Forces traffic strictly over Wi-Fi so Epson Wi-Fi Direct works WITHOUT turning off 4G/5G cellular!
+    static func makeWiFiTCPParameters() -> NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.connectionTimeout = 5
+        tcp.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcp)
+        params.requiredInterfaceType = .wifi
+        return params
+    }
+
+    /// Reads iPhone's active Wi-Fi (en0) IPv4 address & subnet broadcast address.
+    static func currentWiFiNetworkInfo() -> (ip: String, broadcast: String)? {
+        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else { return nil }
+        defer { freeifaddrs(ifaddrPtr) }
+
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = ptr {
+            let ifa = current.pointee
+            let name = String(cString: ifa.ifa_name)
+            if name == "en0", let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) {
+                var ipAddr = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                inet_ntop(AF_INET, &ipAddr, &buf, socklen_t(INET_ADDRSTRLEN))
+                let ipStr = String(cString: buf)
+
+                var bcastStr = "255.255.255.255"
+                if let mask = ifa.ifa_netmask {
+                    let maskAddr = mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                    let bcastVal = (ipAddr.s_addr & maskAddr.s_addr) | (~maskAddr.s_addr)
+                    var bcastIn = in_addr(s_addr: bcastVal)
+                    var bbuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                    inet_ntop(AF_INET, &bcastIn, &bbuf, socklen_t(INET_ADDRSTRLEN))
+                    bcastStr = String(cString: bbuf)
+                }
+                return (ipStr, bcastStr)
+            }
+            ptr = ifa.ifa_next
+        }
+        return nil
+    }
+
+    /// Ultra-fast TCP probe over Wi-Fi interface. Returns round-trip latency in ms if reachable.
+    static func probeTCP(host: String, port: UInt16 = 9100, timeout: TimeInterval = 0.9) async -> Int? {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
+        let start = Date()
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: makeWiFiTCPParameters())
+
+        return await withCheckedContinuation { continuation in
+            let queue = DispatchQueue(label: "ecoprint.probe.\(host)")
+            var finished = false
+
+            let finish: (Int?) -> Void = { value in
+                guard !finished else { return }
+                finished = true
+                conn.stateUpdateHandler = nil
+                conn.cancel()
+                continuation.resume(returning: value)
+            }
+
+            conn.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    let ms = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                    finish(ms)
+                case .failed, .cancelled:
+                    finish(nil)
+                default:
+                    break
+                }
+            }
+
+            conn.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) {
+                finish(nil)
+            }
+        }
+    }
+
+    /// Native Seiko Epson ENPC discovery on UDP port 3289 (bound to Wi-Fi interface).
+    static func discoverENPC(timeout: TimeInterval = 1.0) async -> [DiscoveredPrinter] {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var results: [DiscoveredPrinter] = []
+                let sock = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+                guard sock >= 0 else {
+                    continuation.resume(returning: [])
+                    return
+                }
+                defer { Darwin.close(sock) }
+
+                var yes: Int32 = 1
+                setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
+
+                var tv = timeval(tv_sec: 0, tv_usec: 300_000)
+                setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+                let wifiInfo = currentWiFiNetworkInfo()
+                if let ip = wifiInfo?.ip {
+                    var localAddr = sockaddr_in()
+                    localAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                    localAddr.sin_family = sa_family_t(AF_INET)
+                    localAddr.sin_port = 0
+                    inet_pton(AF_INET, ip, &localAddr.sin_addr)
+                    _ = withUnsafePointer(to: &localAddr) {
+                        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                            Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        }
+                    }
+                }
+
+                // ENPC basic discovery packet: "EPSONQ\x03\x00\x00\x00\x00\x00\x00\x00"
+                let query: [UInt8] = [0x45, 0x50, 0x53, 0x4F, 0x4E, 0x51, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+                var targets = [wifiDirectIP, "255.255.255.255"]
+                if let bcast = wifiInfo?.broadcast, !targets.contains(bcast) {
+                    targets.insert(bcast, at: 1)
+                }
+
+                for targetIP in targets {
+                    var dest = sockaddr_in()
+                    dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                    dest.sin_family = sa_family_t(AF_INET)
+                    dest.sin_port = UInt16(3289).bigEndian
+                    inet_pton(AF_INET, targetIP, &dest.sin_addr)
+                    _ = query.withUnsafeBytes { bytes in
+                        withUnsafePointer(to: &dest) {
+                            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                                Darwin.sendto(sock, bytes.baseAddress, bytes.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                            }
+                        }
+                    }
+                }
+
+                let deadline = Date().addingTimeInterval(timeout)
+                var seenHosts = Set<String>()
+                var recvBuf = [UInt8](repeating: 0, count: 1024)
+
+                while Date() < deadline {
+                    var sender = sockaddr_in()
+                    var senderLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                    let received = withUnsafeMutablePointer(to: &sender) {
+                        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                            Darwin.recvfrom(sock, &recvBuf, recvBuf.count, 0, $0, &senderLen)
+                        }
+                    }
+                    if received <= 0 { continue }
+
+                    var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                    var addr = sender.sin_addr
+                    inet_ntop(AF_INET, &addr, &ipBuf, socklen_t(INET_ADDRSTRLEN))
+                    let host = String(cString: ipBuf)
+                    guard !seenHosts.contains(host) else { continue }
+                    seenHosts.insert(host)
+
+                    let rawString = String(bytes: recvBuf[0..<received], encoding: .ascii) ?? ""
+                    let cleanName = extractEpsonModelName(from: rawString) ?? "Epson L3250 Series"
+                    results.append(
+                        DiscoveredPrinter(
+                            name: cleanName,
+                            host: host,
+                            port: 9100,
+                            isWiFiDirect: host == wifiDirectIP,
+                            source: "Epson ENPC"
+                        )
+                    )
+                }
+                continuation.resume(returning: results)
+            }
+        }
+    }
+
+    private static func extractEpsonModelName(from raw: String) -> String? {
+        if raw.localizedCaseInsensitiveContains("L3250") { return "EPSON L3250 Series" }
+        let parts = raw.components(separatedBy: CharacterSet.controlCharacters)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.count >= 5 && ($0.localizedCaseInsensitiveContains("EPSON") || $0.localizedCaseInsensitiveContains("L32")) }
+        return parts.first
+    }
+
+    /// Bonjour discovery over Wi-Fi (`_pdl-datastream._tcp` and `_printer._tcp`).
+    static func discoverBonjour(timeout: TimeInterval = 1.4) async -> [DiscoveredPrinter] {
+        await withTaskGroup(of: [DiscoveredPrinter].self) { group in
+            group.addTask { await browseService(type: "_pdl-datastream._tcp", timeout: timeout) }
+            group.addTask { await browseService(type: "_printer._tcp", timeout: timeout) }
+            var merged: [DiscoveredPrinter] = []
+            for await batch in group {
+                for p in batch where !merged.contains(where: { $0.host == p.host }) {
+                    merged.append(p)
+                }
+            }
+            return merged
+        }
+    }
+
+    private static func browseService(type: String, timeout: TimeInterval) async -> [DiscoveredPrinter] {
+        let params = NWParameters()
+        params.requiredInterfaceType = .wifi
+        params.includePeerToPeer = true
+        let browser = NWBrowser(for: .bonjour(type: type, domain: nil), using: params)
+
+        let endpoints: [(String, NWEndpoint)] = await withCheckedContinuation { continuation in
+            let queue = DispatchQueue(label: "ecoprint.bonjour.\(type)")
+            var found: [(String, NWEndpoint)] = []
+            var done = false
+
+            browser.browseResultsChangedHandler = { results, _ in
+                for res in results {
+                    if case .service(let name, _, _, _) = res.endpoint {
+                        if !found.contains(where: { $0.0 == name }) {
+                            found.append((name, res.endpoint))
+                        }
+                    }
+                }
+            }
+
+            browser.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) {
+                guard !done else { return }
+                done = true
+                browser.cancel()
+                continuation.resume(returning: found)
+            }
+        }
+
+        var printers: [DiscoveredPrinter] = []
+        for (name, ep) in endpoints {
+            if let host = await resolveBonjourHost(endpoint: ep, timeout: 0.9) {
+                printers.append(
+                    DiscoveredPrinter(
+                        name: name,
+                        host: host,
+                        port: 9100,
+                        isWiFiDirect: host == wifiDirectIP,
+                        source: "Bonjour"
+                    )
+                )
+            }
+        }
+        return printers
+    }
+
+    private static func resolveBonjourHost(endpoint: NWEndpoint, timeout: TimeInterval) async -> String? {
+        let conn = NWConnection(to: endpoint, using: makeWiFiTCPParameters())
+        return await withCheckedContinuation { continuation in
+            let queue = DispatchQueue(label: "ecoprint.resolve")
+            var done = false
+            let finish: (String?) -> Void = { value in
+                guard !done else { return }
+                done = true
+                conn.stateUpdateHandler = nil
+                conn.cancel()
+                continuation.resume(returning: value)
+            }
+            conn.stateUpdateHandler = { state in
+                if case .ready = state {
+                    if case .hostPort(let host, _) = conn.currentPath?.remoteEndpoint {
+                        let raw = "\(host)".components(separatedBy: "%").first ?? "\(host)"
+                        finish(raw)
+                    } else {
+                        finish(nil)
+                    }
+                } else if case .failed = state {
+                    finish(nil)
+                }
+            }
+            conn.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { finish(nil) }
+        }
+    }
+
+    // MARK: - Streaming Print Session (RAW 9100 & LPR 515)
+
+    final class PrintSession {
+        private let host: String
+        private let transport: ConnectionTransport
+        private var connection: NWConnection?
+        private var lprBuffer = Data()
+        private let queue = DispatchQueue(label: "ecoprint.print.stream")
+        private var isCancelled = false
+
+        init(host: String, transport: ConnectionTransport) {
+            self.host = host
+            self.transport = transport
+        }
+
+        func open() async throws {
+            guard transport == .raw9100 else { return } // LPR sends on finish() after knowing total byte length
+            try await connectTCP(port: 9100)
+        }
+
+        func send(_ data: Data) async throws {
+            if isCancelled { throw PrinterTransportError.cancelled }
+            guard !data.isEmpty else { return }
+            switch transport {
+            case .raw9100:
+                try await sendChunks(data)
+            case .lpr515:
+                lprBuffer.append(data)
+            }
+        }
+
+        func finish(jobName: String) async throws {
+            if isCancelled { throw PrinterTransportError.cancelled }
+            switch transport {
+            case .raw9100:
+                // Let TCP flush cleanly before closing
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                connection?.cancel()
+                connection = nil
+            case .lpr515:
+                try await sendViaLPR(jobName: jobName, payload: lprBuffer)
+                lprBuffer.removeAll(keepingCapacity: false)
+            }
+        }
+
+        func cancel() {
+            isCancelled = true
+            connection?.cancel()
+            connection = nil
+            lprBuffer.removeAll(keepingCapacity: false)
+        }
+
+        private func connectTCP(port: UInt16) async throws {
+            guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+                throw PrinterTransportError.connectionFailed("Неверный порт \(port)")
+            }
+            let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: PrinterTransport.makeWiFiTCPParameters())
+            self.connection = conn
+
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                var resumed = false
+                let finish: (Result<Void, Error>) -> Void = { res in
+                    guard !resumed else { return }
+                    resumed = true
+                    conn.stateUpdateHandler = nil
+                    continuation.resume(with: res)
+                }
+
+                conn.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        finish(.success(()))
+                    case .failed(let err):
+                        finish(.failure(PrinterTransportError.connectionFailed(err.localizedDescription)))
+                    case .cancelled:
+                        finish(.failure(PrinterTransportError.cancelled))
+                    default:
+                        break
+                    }
+                }
+                conn.start(queue: queue)
+                queue.asyncAfter(deadline: .now() + 8.0) {
+                    if !resumed {
+                        conn.cancel()
+                        finish(.failure(PrinterTransportError.timeout))
+                    }
+                }
+            }
+        }
+
+        private func sendChunks(_ data: Data) async throws {
+            guard let conn = connection else {
+                throw PrinterTransportError.connectionFailed("Соединение не открыто")
+            }
+            let chunkSize = 32_768
+            var offset = 0
+            while offset < data.count {
+                if isCancelled { throw PrinterTransportError.cancelled }
+                let end = min(offset + chunkSize, data.count)
+                let slice = data.subdata(in: offset..<end)
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    conn.send(content: slice, completion: .contentProcessed { error in
+                        if let error {
+                            continuation.resume(throwing: PrinterTransportError.connectionFailed(error.localizedDescription))
+                        } else {
+                            continuation.resume(returning: ())
+                        }
+                    })
+                }
+                offset = end
+            }
+        }
+
+        private func expectLPROK() async throws {
+            guard let conn = connection else { throw PrinterTransportError.connectionFailed("Нет LPR соединения") }
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 1) { data, _, _, error in
+                    if let error {
+                        continuation.resume(throwing: PrinterTransportError.lprRejected(error.localizedDescription))
+                    } else if let byte = data?.first, byte == 0x00 {
+                        continuation.resume(returning: ())
+                    } else {
+                        continuation.resume(throwing: PrinterTransportError.lprRejected("Код ответа принтера != 0"))
+                    }
+                }
+            }
+        }
+
+        /// RFC 1179 LPR fallback on port 515
+        private func sendViaLPR(jobName: String, payload: Data) async throws {
+            try await connectTCP(port: 515)
+            defer {
+                connection?.cancel()
+                connection = nil
+            }
+            let jobId = String(format: "%03d", Int.random(in: 1...999))
+            let hostTag = "iphone"
+            let cleanTitle = String(jobName.unicodeScalars.filter { $0.isASCII }.prefix(24))
+            let dfName = "dfA\(jobId)\(hostTag)"
+            let cfName = "cfA\(jobId)\(hostTag)"
+            let controlFile = "H\(hostTag)\nPecoprint\nJ\(cleanTitle.isEmpty ? "EcoPrint" : cleanTitle)\nl\(dfName)\nU\(dfName)\nN\(cleanTitle)\n"
+            let cfData = Data(controlFile.utf8)
+
+            // 1. Receive job to queue "lp"
+            try await sendChunks(Data([0x02]) + Data("lp\n".utf8))
+            try await expectLPROK()
+
+            // 2. Send control file
+            try await sendChunks(Data([0x02]) + Data("\(cfData.count) \(cfName)\n".utf8))
+            try await expectLPROK()
+            try await sendChunks(cfData + Data([0x00]))
+            try await expectLPROK()
+
+            // 3. Send data file
+            try await sendChunks(Data([0x03]) + Data("\(payload.count) \(dfName)\n".utf8))
+            try await expectLPROK()
+            try await sendChunks(payload + Data([0x00]))
+            try await expectLPROK()
+        }
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 10. Sources/Engine/RasterRenderer.swift (Banded High-DPI Renderer & Live Preview)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Engine/RasterRenderer.swift"
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import PDFKit
+import UIKit
+
+enum RasterRenderer {
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    /// Flattens all PrintableItems into individual pages, then applies page range / reverse order.
+    static func collectSelectedPages(items: [PrintableItem], settings: PrintSettings) -> [SourcePage] {
+        var all: [SourcePage] = []
+        for item in items {
+            switch item.kind {
+            case .image(let img):
+                all.append(.image(img))
+            case .pdf(let doc):
+                for i in 0..<doc.pageCount {
+                    if let page = doc.page(at: i) {
+                        all.append(.pdfPage(page))
+                    }
+                }
+            }
+        }
+        let indices = settings.resolvedSourcePageIndices(totalPages: all.count)
+        return indices.map { all[$0] }
+    }
+
+    static func sheetCount(for pages: [SourcePage], settings: PrintSettings) -> Int {
+        guard !pages.isEmpty else { return 0 }
+        let perSheet = settings.layout.pagesPerSheet
+        return Int(ceil(Double(pages.count) / Double(perSheet)))
+    }
+
+    static func pagesForSheet(sheetIndex: Int, allPages: [SourcePage], settings: PrintSettings) -> [SourcePage] {
+        guard !allPages.isEmpty else { return [] }
+        let perSheet = settings.layout.pagesPerSheet
+        let start = sheetIndex * perSheet
+        guard start < allPages.count else { return [] }
+        let end = min(start + perSheet, allPages.count)
+        return Array(allPages[start..<end])
+    }
+
+    /// Generates a fast, accurate live preview of the physical paper sheet with margins & adjustments.
+    static func renderPreviewSheet(
+        sheetIndex: Int,
+        allPages: [SourcePage],
+        settings: PrintSettings,
+        maxLongEdge: CGFloat = 680
+    ) -> UIImage {
+        let paperW = settings.paperSize.widthMM
+        let paperH = settings.paperSize.heightMM
+        let scale = maxLongEdge / CGFloat(max(paperW, paperH))
+        let canvasW = max(80, floor(CGFloat(paperW) * scale))
+        let canvasH = max(80, floor(CGFloat(paperH) * scale))
+        let marginPx = CGFloat(settings.effectiveMarginMM) * scale
+        let printableRect = CGRect(
+            x: marginPx,
+            y: marginPx,
+            width: max(16, canvasW - marginPx * 2),
+            height: max(16, canvasH - marginPx * 2)
+        )
+
+        let sheetPages = pagesForSheet(sheetIndex: sheetIndex, allPages: allPages, settings: settings)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+
+        return UIGraphicsImageRenderer(size: CGSize(width: canvasW, height: canvasH), format: format).image { uiCtx in
+            let ctx = uiCtx.cgContext
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: canvasW, height: canvasH))
+
+            // Subtle printable-margin guide in preview when borders enabled
+            if !settings.borderless && marginPx > 1 {
+                ctx.saveGState()
+                ctx.setStrokeColor(UIColor.systemGray4.withAlphaComponent(0.6).cgColor)
+                ctx.setLineWidth(1)
+                ctx.setLineDash(phase: 0, lengths: [4, 4])
+                ctx.stroke(printableRect)
+                ctx.restoreGState()
+            }
+
+            ctx.saveGState()
+            ctx.clip(to: printableRect)
+            ctx.translateBy(x: printableRect.minX, y: printableRect.minY)
+            drawSheetContent(
+                in: ctx,
+                printableSize: printableRect.size,
+                dpi: Double(scale * 25.4),
+                pages: sheetPages,
+                settings: settings,
+                isPreview: true
+            )
+            ctx.restoreGState()
+        }
+    }
+
+    /// Streams a full-resolution sheet in 512-line RGB bands so RAM stays low even at 720 dpi A4!
+    static func encodeSheetBands(
+        sheetIndex: Int,
+        allPages: [SourcePage],
+        settings: PrintSettings,
+        geometry: ESCPRJobGeometry,
+        bandHeight: Int = 512,
+        onBandEncoded: (Data, Double) async throws -> Void
+    ) async throws {
+        let sheetPages = pagesForSheet(sheetIndex: sheetIndex, allPages: allPages, settings: settings)
+        let width = geometry.printableWidthPx
+        let totalHeight = geometry.printableHeightPx
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+
+        // Reusable RGB line buffer for PackBits packing
+        var rgbLine = [UInt8](repeating: 255, count: width * 3)
+        var yStart = 0
+
+        while yStart < totalHeight {
+            let currentH = min(bandHeight, totalHeight - yStart)
+            let bytesPerRow = width * 4
+            var bandBuffer = [UInt8](repeating: 255, count: bytesPerRow * currentH)
+
+            bandBuffer.withUnsafeMutableBytes { rawBuf in
+                guard let base = rawBuf.baseAddress,
+                      let ctx = CGContext(
+                        data: base,
+                        width: width,
+                        height: currentH,
+                        bitsPerComponent: 8,
+                        bytesPerRow: bytesPerRow,
+                        space: colorSpace,
+                        bitmapInfo: bitmapInfo
+                      ) else { return }
+
+                ctx.interpolationQuality = .high
+                ctx.setFillColor(UIColor.white.cgColor)
+                ctx.fill(CGRect(x: 0, y: 0, width: width, height: currentH))
+
+                // Map top-left sheet coordinates (0..width, 0..totalHeight) into this band slice
+                ctx.translateBy(x: 0, y: CGFloat(currentH))
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.translateBy(x: 0, y: -CGFloat(yStart))
+
+                drawSheetContent(
+                    in: ctx,
+                    printableSize: CGSize(width: width, height: totalHeight),
+                    dpi: Double(geometry.dpi),
+                    pages: sheetPages,
+                    settings: settings,
+                    isPreview: false
+                )
+            }
+
+            // Encode scanlines of this band into ESC/P-R `dsnd` packets
+            var bandPackets = Data()
+            bandPackets.reserveCapacity(width * currentH / 4)
+
+            bandBuffer.withUnsafeBufferPointer { srcPtr in
+                guard let srcBase = srcPtr.baseAddress else { return }
+                rgbLine.withUnsafeMutableBufferPointer { dstPtr in
+                    guard let dstBase = dstPtr.baseAddress else { return }
+                    for localY in 0..<currentH {
+                        let rowOffset = localY * bytesPerRow
+                        var dstIdx = 0
+                        for x in 0..<width {
+                            let p = rowOffset + x * 4
+                            dstBase[dstIdx] = srcBase[p]
+                            dstBase[dstIdx + 1] = srcBase[p + 1]
+                            dstBase[dstIdx + 2] = srcBase[p + 2]
+                            dstIdx += 3
+                        }
+                        if let packet = ESCPRProtocol.buildScanline(
+                            rgbLine: dstBase,
+                            pixelCount: width,
+                            y: yStart + localY
+                        ) {
+                            bandPackets.append(packet)
+                        }
+                    }
+                }
+            }
+
+            yStart += currentH
+            let progress = Double(yStart) / Double(max(1, totalHeight))
+            try await onBandEncoded(bandPackets, progress)
+        }
+    }
+
+    // MARK: - Sheet Layout Composition
+
+    private static func drawSheetContent(
+        in ctx: CGContext,
+        printableSize: CGSize,
+        dpi: Double,
+        pages: [SourcePage],
+        settings: PrintSettings,
+        isPreview: Bool
+    ) {
+        guard !pages.isEmpty else { return }
+
+        if settings.layout.isIDPhoto {
+            drawIDPhotoGrid(in: ctx, printableSize: printableSize, dpi: dpi, page: pages[0], settings: settings)
+            return
+        }
+
+        let slots: [CGRect]
+        let gap = CGFloat(4.0 / 25.4 * dpi)
+        switch settings.layout {
+        case .single:
+            slots = [CGRect(origin: .zero, size: printableSize)]
+        case .twoUp:
+            let h = (printableSize.height - gap) / 2.0
+            slots = [
+                CGRect(x: 0, y: 0, width: printableSize.width, height: h),
+                CGRect(x: 0, y: h + gap, width: printableSize.width, height: h)
+            ]
+        case .fourUp:
+            let w = (printableSize.width - gap) / 2.0
+            let h = (printableSize.height - gap) / 2.0
+            slots = [
+                CGRect(x: 0, y: 0, width: w, height: h),
+                CGRect(x: w + gap, y: 0, width: w, height: h),
+                CGRect(x: 0, y: h + gap, width: w, height: h),
+                CGRect(x: w + gap, y: h + gap, width: w, height: h)
+            ]
+        case .id3x4, .id35x45:
+            slots = [CGRect(origin: .zero, size: printableSize)]
+        }
+
+        for (index, slot) in slots.enumerated() where index < pages.count {
+            drawSourcePage(pages[index], in: slot, ctx: ctx, dpi: dpi, settings: settings, isPreview: isPreview)
+        }
+    }
+
+    private static func drawIDPhotoGrid(
+        in ctx: CGContext,
+        printableSize: CGSize,
+        dpi: Double,
+        page: SourcePage,
+        settings: PrintSettings
+    ) {
+        let cellWmm: Double = settings.layout == .id3x4 ? 30.0 : 35.0
+        let cellHmm: Double = settings.layout == .id3x4 ? 40.0 : 45.0
+        let gapMM = 3.5
+
+        let cellW = CGFloat(cellWmm / 25.4 * dpi)
+        let cellH = CGFloat(cellHmm / 25.4 * dpi)
+        let gap = CGFloat(gapMM / 25.4 * dpi)
+
+        let cols = max(1, Int(floor((printableSize.width + gap) / (cellW + gap))))
+        let rows = max(1, Int(floor((printableSize.height + gap) / (cellH + gap))))
+
+        let gridW = CGFloat(cols) * cellW + CGFloat(cols - 1) * gap
+        let gridH = CGFloat(rows) * cellH + CGFloat(rows - 1) * gap
+        let startX = (printableSize.width - gridW) / 2.0
+        let startY = (printableSize.height - gridH) / 2.0
+
+        var idSettings = settings
+        idSettings.scaleMode = .fill
+        idSettings.orientation = .portrait
+
+        for r in 0..<rows {
+            for c in 0..<cols {
+                let rect = CGRect(
+                    x: startX + CGFloat(c) * (cellW + gap),
+                    y: startY + CGFloat(r) * (cellH + gap),
+                    width: cellW,
+                    height: cellH
+                )
+                drawSourcePage(page, in: rect, ctx: ctx, dpi: dpi, settings: idSettings, isPreview: false)
+
+                // Subtle cut border for scissors
+                ctx.saveGState()
+                ctx.setStrokeColor(UIColor(white: 0.72, alpha: 1.0).cgColor)
+                ctx.setLineWidth(max(1.0, CGFloat(dpi / 220.0)))
+                ctx.stroke(rect)
+                ctx.restoreGState()
+            }
+        }
+    }
+
+    private static func drawSourcePage(
+        _ page: SourcePage,
+        in slot: CGRect,
+        ctx: CGContext,
+        dpi: Double,
+        settings: PrintSettings,
+        isPreview: Bool
+    ) {
+        ctx.saveGState()
+        ctx.clip(to: slot)
+
+        let natural = page.naturalSize
+        let needsAutoRotate: Bool = {
+            switch settings.orientation {
+            case .auto:
+                let contentLandscape = natural.width > natural.height * 1.05
+                let slotLandscape = slot.width > slot.height
+                return contentLandscape != slotLandscape
+            case .portrait:
+                return false
+            case .landscape:
+                return true
+            }
+        }()
+
+        let totalQuarterTurns = ((settings.rotationQuarterTurns % 4) + (needsAutoRotate ? 1 : 0)) % 4
+        let rotated90 = (totalQuarterTurns % 2 == 1)
+        let effectiveContentSize = rotated90 ? CGSize(width: natural.height, height: natural.width) : natural
+
+        // Compute draw dimensions inside slot
+        let drawSize: CGSize
+        switch settings.scaleMode {
+        case .fit:
+            let s = min(slot.width / effectiveContentSize.width, slot.height / effectiveContentSize.height)
+            drawSize = CGSize(width: effectiveContentSize.width * s, height: effectiveContentSize.height * s)
+        case .fill:
+            let s = max(slot.width / effectiveContentSize.width, slot.height / effectiveContentSize.height)
+            drawSize = CGSize(width: effectiveContentSize.width * s, height: effectiveContentSize.height * s)
+        case .actual100:
+            if case .pdfPage = page {
+                let scale = CGFloat(dpi / 72.0)
+                drawSize = CGSize(width: effectiveContentSize.width * scale, height: effectiveContentSize.height * scale)
+            } else {
+                let scale = CGFloat(dpi / 300.0)
+                drawSize = CGSize(width: effectiveContentSize.width * scale, height: effectiveContentSize.height * scale)
+            }
+        }
+
+        // Move to slot center, apply mirror & rotation
+        ctx.translateBy(x: slot.midX, y: slot.midY)
+        if settings.mirrorHorizontal {
+            ctx.scaleBy(x: -1, y: 1)
+        }
+        if totalQuarterTurns != 0 {
+            ctx.rotate(by: CGFloat(totalQuarterTurns) * (.pi / 2.0))
+        }
+
+        let unrotatedTargetSize = rotated90 ? CGSize(width: drawSize.height, height: drawSize.width) : drawSize
+        let targetRect = CGRect(
+            x: -unrotatedTargetSize.width / 2.0,
+            y: -unrotatedTargetSize.height / 2.0,
+            width: unrotatedTargetSize.width,
+            height: unrotatedTargetSize.height
+        )
+
+        switch page {
+        case .image(let rawImg):
+            let processed = applyFiltersIfNeeded(to: rawImg, settings: settings, isPreview: isPreview)
+            UIGraphicsPushContext(ctx)
+            processed.draw(in: targetRect)
+            UIGraphicsPopContext()
+
+        case .pdfPage(let pdfPage):
+            let pdfBounds = pdfPage.bounds(for: .mediaBox)
+            let needsFilter = settings.colorMode == .monochrome
+                || abs(settings.brightness) > 0.5
+                || abs(settings.contrast) > 0.5
+                || abs(settings.saturation) > 0.5
+
+            if needsFilter {
+                // Rasterize PDF page once when color/mono filters are active
+                let renderScale = min(CGFloat(isPreview ? 1.5 : 3.0), max(1.0, targetRect.width / max(1, pdfBounds.width)))
+                let imgSize = CGSize(width: max(16, pdfBounds.width * renderScale), height: max(16, pdfBounds.height * renderScale))
+                let rendered = pdfPage.thumbnail(of: imgSize, for: .mediaBox)
+                let processed = applyFiltersIfNeeded(to: rendered, settings: settings, isPreview: isPreview)
+                UIGraphicsPushContext(ctx)
+                processed.draw(in: targetRect)
+                UIGraphicsPopContext()
+            } else {
+                // Direct vector draw (crystal sharp text at 360/720 dpi!)
+                ctx.saveGState()
+                ctx.translateBy(x: targetRect.minX, y: targetRect.maxY)
+                ctx.scaleBy(
+                    x: targetRect.width / max(1, pdfBounds.width),
+                    y: -targetRect.height / max(1, pdfBounds.height)
+                )
+                ctx.translateBy(x: -pdfBounds.minX, y: -pdfBounds.minY)
+                pdfPage.draw(with: .mediaBox, to: ctx)
+                ctx.restoreGState()
+            }
+        }
+
+        ctx.restoreGState()
+    }
+
+    private static func applyFiltersIfNeeded(to image: UIImage, settings: PrintSettings, isPreview: Bool) -> UIImage {
+        let hasColorAdjust = abs(settings.brightness) > 0.5
+            || abs(settings.contrast) > 0.5
+            || abs(settings.saturation) > 0.5
+            || settings.autoEnhance
+            || settings.colorMode == .monochrome
+
+        guard hasColorAdjust, var ci = CIImage(image: image) else { return image }
+
+        if settings.autoEnhance {
+            for filter in ci.autoAdjustmentFilters() {
+                filter.setValue(ci, forKey: kCIInputImageKey)
+                if let out = filter.outputImage { ci = out }
+            }
+        }
+
+        if abs(settings.brightness) > 0.5 || abs(settings.contrast) > 0.5 || abs(settings.saturation) > 0.5 {
+            let controls = CIFilter.colorControls()
+            controls.inputImage = ci
+            controls.brightness = Float(settings.brightness / 120.0)
+            controls.contrast = Float(1.0 + settings.contrast / 100.0)
+            controls.saturation = Float(max(0.0, 1.0 + settings.saturation / 50.0))
+            if let out = controls.outputImage { ci = out }
+        }
+
+        if settings.colorMode == .monochrome {
+            let mono = CIFilter.photoEffectMono()
+            mono.inputImage = ci
+            if let out = mono.outputImage { ci = out }
+        }
+
+        guard let cg = ciContext.createCGImage(ci, from: ci.extent) else { return image }
+        return UIImage(cgImage: cg, scale: image.scale, orientation: .up)
+    }
+
+    /// Built-in CMYK + Grayscale + Alignment diagnostic test page for Epson EcoTank L3250.
+    static func makeTestPageImage() -> UIImage {
+        let size = CGSize(width: 1240, height: 1754) // A4 @ 150 dpi
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 48, weight: .bold),
+                .foregroundColor: UIColor.black
+            ]
+            "EcoPrint L3250 — Тест печати".draw(at: CGPoint(x: 80, y: 76), withAttributes: titleAttrs)
+
+            let subAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedSystemFont(ofSize: 22, weight: .regular),
+                .foregroundColor: UIColor.darkGray
+            ]
+            "Epson EcoTank L3250 • ESC/P-R Native Engine • \(Date().formatted())".draw(at: CGPoint(x: 80, y: 146), withAttributes: subAttrs)
+
+            // CMYK solid blocks
+            let blocks: [(String, UIColor)] = [
+                ("CYAN (C)", UIColor(red: 0, green: 0.68, blue: 0.94, alpha: 1)),
+                ("MAGENTA (M)", UIColor(red: 0.92, green: 0, blue: 0.55, alpha: 1)),
+                ("YELLOW (Y)", UIColor(red: 1.0, green: 0.88, blue: 0, alpha: 1)),
+                ("BLACK (K)", UIColor.black)
+            ]
+            for (idx, item) in blocks.enumerated() {
+                let y = 230 + idx * 170
+                item.1.setFill()
+                UIBezierPath(roundedRect: CGRect(x: 80, y: y, width: 1080, height: 110), cornerRadius: 16).fill()
+                let lbl: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 24, weight: .semibold),
+                    .foregroundColor: idx == 2 ? UIColor.black : UIColor.white
+                ]
+                item.0.draw(at: CGPoint(x: 112, y: y + 40), withAttributes: lbl)
+            }
+
+            // 10-step grayscale ramp
+            for i in 0..<10 {
+                let gray = CGFloat(i) / 9.0
+                UIColor(white: gray, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 80 + i * 108, y: 950, width: 104, height: 140))
+            }
+
+            // Fine line sharpness grid
+            cg.setStrokeColor(UIColor.black.cgColor)
+            cg.setLineWidth(1.5)
+            for i in 0...20 {
+                let y = CGFloat(1160 + i * 20)
+                cg.move(to: CGPoint(x: 80, y: y))
+                cg.addLine(to: CGPoint(x: 1160, y: y))
+            }
+            cg.strokePath()
+
+            let footAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 24, weight: .medium),
+                .foregroundColor: UIColor.black
+            ]
+            "Если на цветных полосах видны белые пропуски — запустите «Проверка дюз» и «Прочистка головки» во вкладке Сервис."
+                .draw(in: CGRect(x: 80, y: 1600, width: 1080, height: 100), withAttributes: footAttrs)
+        }
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 11. Sources/Engine/DocumentConverter.swift (PDF / Office / Web / Text -> PrintableItem)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Engine/DocumentConverter.swift"
+import Foundation
+import PDFKit
+import UIKit
+import WebKit
+
+enum DocumentConverterError: LocalizedError {
+    case unsupportedFile(String)
+    case conversionFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedFile(let name): return "Формат файла «\(name)» не поддерживается."
+        case .conversionFailed(let reason): return "Не удалось подготовить документ: \(reason)"
+        }
+    }
+}
+
+@MainActor
+final class DocumentConverter {
+    static let shared = DocumentConverter()
+    private var activeLoader: WebPDFLoader?
+
+    func convertFile(at url: URL) async throws -> PrintableItem {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+        // Copy to app temp dir so document remains accessible reliably
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("EcoPrintImports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let localURL = tempDir.appendingPathComponent("\(UUID().uuidString)_\(url.lastPathComponent)")
+        try? FileManager.default.removeItem(at: localURL)
+        try FileManager.default.copyItem(at: url, to: localURL)
+
+        let ext = localURL.pathExtension.lowercased()
+        let title = url.lastPathComponent
+
+        if ext == "pdf" {
+            guard let doc = PDFDocument(url: localURL) else {
+                throw DocumentConverterError.conversionFailed("Повреждённый PDF-файл")
+            }
+            return PrintableItem(title: title, pdf: doc, sourceURL: localURL)
+        }
+
+        if ["jpg", "jpeg", "png", "heic", "heif", "webp", "bmp", "gif", "tif", "tiff"].contains(ext) {
+            let data = try Data(contentsOf: localURL)
+            guard let img = UIImage(data: data) else {
+                throw DocumentConverterError.conversionFailed("Не удалось прочитать изображение")
+            }
+            return PrintableItem(title: title, image: img, sourceURL: localURL)
+        }
+
+        if ["txt", "md", "log", "json", "csv", "swift", "xml"].contains(ext) {
+            let text = (try? String(contentsOf: localURL, encoding: .utf8))
+                ?? (try? String(contentsOf: localURL, encoding: .windowsCP1251))
+                ?? ""
+            let doc = renderPlainTextToPDF(title: title, text: text)
+            return PrintableItem(title: title, pdf: doc, sourceURL: localURL)
+        }
+
+        // DOCX, XLSX, PPTX, RTF, HTML -> render cleanly via WKWebView into multi-page PDF
+        let loader = WebPDFLoader()
+        self.activeLoader = loader
+        defer { self.activeLoader = nil }
+        let pdfData = try await loader.renderFileToPDF(fileURL: localURL)
+        guard let doc = PDFDocument(data: pdfData) else {
+            throw DocumentConverterError.conversionFailed("Ошибка конвертации \(title)")
+        }
+        return PrintableItem(title: title, pdf: doc, sourceURL: localURL)
+    }
+
+    func convertWebPage(urlString: String) async throws -> PrintableItem {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard let url = URL(string: normalized) else {
+            throw DocumentConverterError.conversionFailed("Некорректный URL")
+        }
+
+        let loader = WebPDFLoader()
+        self.activeLoader = loader
+        defer { self.activeLoader = nil }
+        let pdfData = try await loader.renderWebURLToPDF(url: url)
+        guard let doc = PDFDocument(data: pdfData) else {
+            throw DocumentConverterError.conversionFailed("Не удалось сохранить веб-страницу как PDF")
+        }
+        return PrintableItem(title: url.host ?? "Веб-страница", pdf: doc, sourceURL: url)
+    }
+
+    func renderPlainTextToPDF(title: String, text: String) -> PDFDocument {
+        let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842) // A4 @ 72pt
+        let margin: CGFloat = 42
+        let textRect = pageRect.insetBy(dx: margin, dy: margin)
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 4
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 12),
+            .foregroundColor: UIColor.black,
+            .paragraphStyle: paragraph
+        ]
+        let attrStr = NSAttributedString(string: text, attributes: attrs)
+        let framesetter = CTFramesetterCreateWithAttributedString(attrStr)
+
+        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+        let data = renderer.pdfData { ctx in
+            var currentIndex = 0
+            let totalLen = attrStr.length
+            repeat {
+                ctx.beginPage()
+                let cg = ctx.cgContext
+                cg.saveGState()
+                cg.textMatrix = .identity
+                cg.translateBy(x: 0, y: pageRect.height)
+                cg.scaleBy(x: 1, y: -1)
+
+                let path = CGPath(rect: textRect, transform: nil)
+                let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: currentIndex, length: 0), path, nil)
+                CTFrameDraw(frame, cg)
+                cg.restoreGState()
+
+                let visibleRange = CTFrameGetVisibleStringRange(frame)
+                if visibleRange.length <= 0 { break }
+                currentIndex += visibleRange.length
+            } while currentIndex < totalLen
+        }
+        return PDFDocument(data: data) ?? PDFDocument()
+    }
+}
+
+@MainActor
+private final class WebPDFLoader: NSObject, WKNavigationDelegate {
+    private let webView: WKWebView
+    private var continuation: CheckedContinuation<Void, Error>?
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        self.webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 595, height: 842), configuration: config)
+        super.init()
+        self.webView.navigationDelegate = self
+    }
+
+    func renderFileToPDF(fileURL: URL) async throws -> Data {
+        try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            webView.loadFileURL(fileURL, allowingReadAccessTo: fileURL.deletingLastPathComponent())
+        }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        return try await webView.pdf(configuration: WKPDFConfiguration())
+    }
+
+    func renderWebURLToPDF(url: URL) async throws -> Data {
+        try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            webView.load(URLRequest(url: url, timeoutInterval: 15))
+        }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        return try await webView.pdf(configuration: WKPDFConfiguration())
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        continuation?.resume(returning: ())
+        continuation = nil
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        continuation?.resume(throwing: error)
+        continuation = nil
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        continuation?.resume(throwing: error)
+        continuation = nil
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 12. Sources/Services/PrinterManager.swift (Central App State & Print Engine)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Services/PrinterManager.swift"
+import Foundation
+import NetworkExtension
+import PDFKit
+import PhotosUI
+import SwiftUI
+
+@MainActor
+final class PrinterManager: ObservableObject {
+    @Published var selectedTab: AppTab = .home
+    @Published var connectionState: PrinterConnectionState = .disconnected
+    @Published var activePrinter: DiscoveredPrinter?
+    @Published var discoveredPrinters: [DiscoveredPrinter] = []
+    @Published var transport: ConnectionTransport = .raw9100 {
+        didSet { UserDefaults.standard.set(transport.rawValue, forKey: Keys.transport) }
+    }
+    @Published var wifiDirectConfig: WiFiDirectConfig = WiFiDirectConfig() {
+        didSet { saveWiFiDirectConfig() }
+    }
+    @Published var manualIP: String = PrinterTransport.wifiDirectIP
+    @Published var currentWiFiIP: String?
+    @Published var items: [PrintableItem] = [] {
+        didSet {
+            clampPreviewIndex()
+            schedulePreviewUpdate()
+        }
+    }
+    @Published var settings: PrintSettings = PrintSettings() {
+        didSet {
+            clampPreviewIndex()
+            schedulePreviewUpdate()
+        }
+    }
+    @Published var previewImage: UIImage?
+    @Published var previewSheetIndex: Int = 0 {
+        didSet { schedulePreviewUpdate() }
+    }
+    @Published var isBusyConverting: Bool = false
+    @Published var duplexPending: DuplexPendingState?
+    @Published var logs: [PrintJobLog] = []
+    @Published var alertTitle: String = "EcoPrint L3250"
+    @Published var alertMessage: String?
+    @Published var showOpenSettingsInAlert: Bool = false
+
+    private var previewTask: Task<Void, Never>?
+    private var printTask: Task<Void, Never>?
+    private var activeSession: PrinterTransport.PrintSession?
+
+    private enum Keys {
+        static let lastHost = "ecoprint.lastHost"
+        static let transport = "ecoprint.transport"
+        static let wifiConfig = "ecoprint.wifiDirectConfig"
+    }
+
+    init() {
+        if let rawT = UserDefaults.standard.string(forKey: Keys.transport),
+           let t = ConnectionTransport(rawValue: rawT) {
+            self.transport = t
+        }
+        if let savedHost = UserDefaults.standard.string(forKey: Keys.lastHost), !savedHost.isEmpty {
+            self.manualIP = savedHost
+        }
+        if let data = UserDefaults.standard.data(forKey: Keys.wifiConfig),
+           let cfg = try? JSONDecoder().decode(WiFiDirectConfig.self, from: data) {
+            self.wifiDirectConfig = cfg
+        }
+        refreshWiFiStatus()
+        log(.info, "EcoPrint L3250 готов. ESC/P-R (RAW 9100 / LPR 515) привязан к Wi-Fi.")
+        Task { await quickDiscoveryAndConnect(silent: true) }
+    }
+
+    var isOnWiFiDirectSubnet: Bool {
+        currentWiFiIP?.hasPrefix("192.168.223.") == true
+    }
+
+    var totalSelectedPages: Int {
+        RasterRenderer.collectSelectedPages(items: items, settings: settings).count
+    }
+
+    var totalSheetsCount: Int {
+        let pages = RasterRenderer.collectSelectedPages(items: items, settings: settings)
+        return RasterRenderer.sheetCount(for: pages, settings: settings)
+    }
+
+    // MARK: - Lifecycle & Fast Auto-Reconnect
+
+    func handleAppBecameActive() {
+        refreshWiFiStatus()
+        if !connectionState.isPrinting {
+            Task { await quickDiscoveryAndConnect(silent: true) }
+        }
+    }
+
+    func refreshWiFiStatus() {
+        currentWiFiIP = PrinterTransport.currentWiFiNetworkInfo()?.ip
+    }
+
+    /// Parallel < 300ms probe for Wi-Fi Direct (192.168.223.1), saved IP, ENPC UDP 3289, and Bonjour.
+    func quickDiscoveryAndConnect(silent: Bool = false) async {
+        refreshWiFiStatus()
+        if !silent {
+            connectionState = .searching
+            log(.info, "Поиск Epson L3250 (Wi-Fi Direct 192.168.223.1 + ENPC + Bonjour)...")
+        }
+
+        let savedHost = UserDefaults.standard.string(forKey: Keys.lastHost)
+
+        // Fast lane: probe 192.168.223.1 and saved host immediately in parallel
+        let fastFound: [DiscoveredPrinter] = await withTaskGroup(of: DiscoveredPrinter?.self) { group in
+            group.addTask {
+                if let ms = await PrinterTransport.probeTCP(host: PrinterTransport.wifiDirectIP, port: 9100, timeout: 0.75) {
+                    return DiscoveredPrinter(
+                        name: "Epson L3250 (Wi-Fi Direct)",
+                        host: PrinterTransport.wifiDirectIP,
+                        port: 9100,
+                        isWiFiDirect: true,
+                        source: "Wi-Fi Direct",
+                        latencyMs: ms
+                    )
+                }
+                return nil
+            }
+            if let savedHost, !savedHost.isEmpty, savedHost != PrinterTransport.wifiDirectIP {
+                group.addTask {
+                    if let ms = await PrinterTransport.probeTCP(host: savedHost, port: 9100, timeout: 0.75) {
+                        return DiscoveredPrinter(
+                            name: "Epson L3250 (\(savedHost))",
+                            host: savedHost,
+                            port: 9100,
+                            isWiFiDirect: false,
+                            source: "Сохранённый IP",
+                            latencyMs: ms
+                        )
+                    }
+                    return nil
+                }
+            }
+            var res: [DiscoveredPrinter] = []
+            for await item in group {
+                if let item { res.append(item) }
+            }
+            return res
+        }
+
+        if let best = fastFound.sorted(by: { ($0.latencyMs ?? 9999) < ($1.latencyMs ?? 9999) }).first {
+            mergeDiscovered(fastFound)
+            selectPrinter(best)
+            log(.ok, "Мгновенно подключён: \(best.name) (\(best.host), \(best.latencyMs ?? 1) мс)")
+            if silent { return }
+        }
+
+        // Full network scan (ENPC + Bonjour)
+        async let enpcTask = PrinterTransport.discoverENPC(timeout: 1.0)
+        async let bonjourTask = PrinterTransport.discoverBonjour(timeout: 1.3)
+        let combined = await (enpcTask + bonjourTask)
+
+        var enriched: [DiscoveredPrinter] = []
+        for var p in combined {
+            if let ms = await PrinterTransport.probeTCP(host: p.host, port: p.port, timeout: 0.8) {
+                p.latencyMs = ms
+                enriched.append(p)
+            }
+        }
+        mergeDiscovered(enriched)
+
+        if let best = discoveredPrinters.first {
+            selectPrinter(best)
+            log(.ok, "Найден принтер: \(best.name) (\(best.host)) через \(best.source)")
+        } else if !connectionState.isConnected {
+            connectionState = .disconnected
+            if !silent {
+                log(.warn, "Принтер Epson L3250 не найден в текущей Wi-Fi сети.")
+            }
+        }
+    }
+
+    private func mergeDiscovered(_ incoming: [DiscoveredPrinter]) {
+        for p in incoming {
+            if let idx = discoveredPrinters.firstIndex(where: { $0.host == p.host }) {
+                discoveredPrinters[idx] = p
+            } else {
+                discoveredPrinters.append(p)
+            }
+        }
+        discoveredPrinters.sort { a, b in
+            if a.isWiFiDirect != b.isWiFiDirect { return a.isWiFiDirect }
+            return (a.latencyMs ?? 9999) < (b.latencyMs ?? 9999)
+        }
+    }
+
+    func selectPrinter(_ printer: DiscoveredPrinter) {
+        activePrinter = printer
+        manualIP = printer.host
+        UserDefaults.standard.set(printer.host, forKey: Keys.lastHost)
+        connectionState = .connected
+    }
+
+    func connectManually(ip: String) async {
+        let clean = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        connectionState = .connecting
+        log(.info, "Проверка \(clean):\(transport.port) по Wi-Fi...")
+
+        if let ms = await PrinterTransport.probeTCP(host: clean, port: transport.port, timeout: 2.2) {
+            let p = DiscoveredPrinter(
+                name: clean == PrinterTransport.wifiDirectIP ? "Epson L3250 (Wi-Fi Direct)" : "Epson L3250 (\(clean))",
+                host: clean,
+                port: transport.port,
+                isWiFiDirect: clean == PrinterTransport.wifiDirectIP,
+                source: "Ручной IP",
+                latencyMs: ms
+            )
+            mergeDiscovered([p])
+            selectPrinter(p)
+            log(.ok, "Подключено к \(clean) за \(ms) мс")
+        } else {
+            connectionState = .error("Нет ответа от \(clean):\(transport.port)")
+            log(.error, "Нет ответа от \(clean):\(transport.port). Убедитесь, что iPhone подключён к Wi-Fi принтера.")
+            presentAlert(
+                title: "Принтер не отвечает",
+                message: "Не удалось подключиться к \(clean):\(transport.port). Проверьте, что вы подключены к Wi-Fi сети принтера L3250 (DIRECT-...-L3250 Series) или к тому же роутеру.",
+                offerSettings: true
+            )
+        }
+    }
+
+    /// 1-Tap Wi-Fi Direct join (uses NEHotspotConfiguration when signed with entitlement, graceful fallback for sideloading).
+    func connectWiFiDirectOneTap() {
+        let ssid = wifiDirectConfig.ssid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = wifiDirectConfig.password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !ssid.isEmpty else {
+            presentAlert(title: "Укажите имя сети", message: "Введите SSID сети Epson L3250 (или отсканируйте QR-код с листа настроек принтера).")
+            return
+        }
+
+        if !pass.isEmpty {
+            UIPasteboard.general.string = pass
+        }
+
+        let hotspot = pass.isEmpty
+            ? NEHotspotConfiguration(ssid: ssid)
+            : NEHotspotConfiguration(ssid: ssid, passphrase: pass, isWEP: false)
+        hotspot.joinOnce = false
+
+        connectionState = .connecting
+        log(.info, "Подключение к Wi-Fi Direct «\(ssid)»...")
+
+        NEHotspotConfigurationManager.shared.apply(hotspot) { [weak self] error in
+            Task { @MainActor in
+                guard let self else { return }
+                if let nsErr = error as NSError? {
+                    // Code 13 = alreadyAssociated -> treat as success!
+                    if nsErr.domain == NEHotspotConfigurationErrorDomain && nsErr.code == NEHotspotConfigurationError.alreadyAssociated.rawValue {
+                        self.log(.ok, "iPhone уже подключён к «\(ssid)»")
+                        await self.connectManually(ip: PrinterTransport.wifiDirectIP)
+                    } else {
+                        self.connectionState = .disconnected
+                        self.log(.warn, "NEHotspot недоступен (\(nsErr.localizedDescription)). Пароль скопирован в буфер.")
+                        self.presentAlert(
+                            title: "Подключитесь в настройках Wi-Fi",
+                            message: "Пароль Wi-Fi Direct скопирован в буфер обмена. Откройте Настройки → Wi-Fi, выберите «\(ssid)», вставьте пароль и вернитесь — приложение подключится мгновенно (4G/5G отключать не нужно!).",
+                            offerSettings: true
+                        )
+                    }
+                } else {
+                    self.log(.ok, "Подключено к Wi-Fi сети «\(ssid)»! Подключаемся к 192.168.223.1...")
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    await self.connectManually(ip: PrinterTransport.wifiDirectIP)
+                }
+            }
+        }
+    }
+
+    func copyPasswordAndOpenWiFiSettings() {
+        if !wifiDirectConfig.password.isEmpty {
+            UIPasteboard.general.string = wifiDirectConfig.password
+            log(.info, "Пароль Wi-Fi Direct скопирован в буфер обмена.")
+        }
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    // MARK: - Importing Photos, Files, Scans, Web, Clipboard
+
+    func addPhotos(from pickerItems: [PhotosPickerItem]) async {
+        guard !pickerItems.isEmpty else { return }
+        isBusyConverting = true
+        defer { isBusyConverting = false }
+
+        var added = 0
+        for (idx, item) in pickerItems.enumerated() {
+            if let data = try? await item.loadTransferable(type: Data.self),
+               let img = UIImage(data: data) {
+                items.append(PrintableItem(title: "Фото \(items.count + 1 + idx)", image: img))
+                added += 1
+            }
+        }
+        if added > 0 {
+            log(.ok, "Добавлено фотографий: \(added)")
+            selectedTab = .studio
+        }
+    }
+
+    func importFiles(urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        isBusyConverting = true
+        defer { isBusyConverting = false }
+
+        for url in urls {
+            do {
+                let item = try await DocumentConverter.shared.convertFile(at: url)
+                items.append(item)
+                log(.ok, "Импортирован файл: \(item.title) (\(item.pageCount) стр.)")
+            } catch {
+                log(.error, error.localizedDescription)
+                presentAlert(title: "Ошибка импорта", message: error.localizedDescription)
+            }
+        }
+        if !items.isEmpty {
+            selectedTab = .studio
+        }
+    }
+
+    func importIncomingURL(_ url: URL) {
+        Task { await importFiles(urls: [url]) }
+    }
+
+    func importScannedPages(_ images: [UIImage]) {
+        guard !images.isEmpty else { return }
+        for (i, img) in images.enumerated() {
+            items.append(PrintableItem(title: "Скан \(i + 1)", image: img))
+        }
+        log(.ok, "Добавлено отсканированных страниц: \(images.count)")
+        selectedTab = .studio
+    }
+
+    func importWebURL(_ urlString: String) async {
+        isBusyConverting = true
+        defer { isBusyConverting = false }
+        do {
+            let item = try await DocumentConverter.shared.convertWebPage(urlString: urlString)
+            items.append(item)
+            log(.ok, "Веб-страница подготовлена: \(item.title) (\(item.pageCount) стр.)")
+            selectedTab = .studio
+        } catch {
+            log(.error, error.localizedDescription)
+            presentAlert(title: "Ошибка веб-печати", message: error.localizedDescription)
+        }
+    }
+
+    func importFromClipboard() {
+        if let img = UIPasteboard.general.image {
+            items.append(PrintableItem(title: "Из буфера (изображение)", image: img))
+            log(.ok, "Добавлено изображение из буфера обмена")
+            selectedTab = .studio
+        } else if let str = UIPasteboard.general.string, !str.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let doc = DocumentConverter.shared.renderPlainTextToPDF(title: "Буфер обмена", text: str)
+            items.append(PrintableItem(title: "Текст из буфера", pdf: doc))
+            log(.ok, "Добавлен текст из буфера обмена (\(doc.pageCount) стр.)")
+            selectedTab = .studio
+        } else {
+            presentAlert(title: "Буфер обмена пуст", message: "Скопируйте картинку или текст в любом приложении и нажмите снова.")
+        }
+    }
+
+    func addTestPageAndOpenStudio() {
+        let img = RasterRenderer.makeTestPageImage()
+        items.append(PrintableItem(title: "Тестовая страница CMYK", image: img))
+        selectedTab = .studio
+    }
+
+    func removeItem(_ item: PrintableItem) {
+        items.removeAll { $0.id == item.id }
+    }
+
+    func clearQueue() {
+        items.removeAll()
+        previewImage = nil
+    }
+
+    func applyPreset(_ preset: PrintSettings, name: String) {
+        settings = preset
+        log(.info, "Применён пресет: \(name)")
+        if !items.isEmpty { selectedTab = .studio }
+    }
+
+    // MARK: - Live Debounced Preview
+
+    private func clampPreviewIndex() {
+        let count = totalSheetsCount
+        if count == 0 {
+            previewSheetIndex = 0
+        } else if previewSheetIndex >= count {
+            previewSheetIndex = count - 1
+        }
+    }
+
+    private func schedulePreviewUpdate() {
+        previewTask?.cancel()
+        let currentItems = items
+        let currentSettings = settings
+        let sheetIdx = previewSheetIndex
+
+        guard !currentItems.isEmpty else {
+            previewImage = nil
+            return
+        }
+
+        previewTask = Task {
+            try? await Task.sleep(nanoseconds: 55_000_000)
+            guard !Task.isCancelled else { return }
+            let rendered: UIImage = await Task.detached(priority: .userInitiated) {
+                let pages = RasterRenderer.collectSelectedPages(items: currentItems, settings: currentSettings)
+                return RasterRenderer.renderPreviewSheet(sheetIndex: sheetIdx, allPages: pages, settings: currentSettings)
+            }.value
+            guard !Task.isCancelled else { return }
+            self.previewImage = rendered
+        }
+    }
+
+    // MARK: - ESC/P-R Print Engine Execution
+
+    func startPrintJob() {
+        guard !items.isEmpty else {
+            presentAlert(title: "Очередь пуста", message: "Добавьте фото или документы для печати.")
+            return
+        }
+        guard !connectionState.isPrinting else { return }
+
+        let targetHost = activePrinter?.host ?? manualIP
+        let snapshotSettings = settings
+        let pages = RasterRenderer.collectSelectedPages(items: items, settings: snapshotSettings)
+        let sheetCount = RasterRenderer.sheetCount(for: pages, settings: snapshotSettings)
+        guard sheetCount > 0 else { return }
+
+        // Manual duplex split for Epson L3250 (prints odd sheets first, then guides user to flip stack!)
+        if snapshotSettings.manualDuplex && sheetCount > 1 {
+            let oddIndices = stride(from: 0, to: sheetCount, by: 2).map { $0 }
+            let evenIndices = stride(from: 1, to: sheetCount, by: 2).map { $0 }.reversed().map { $0 }
+            launchPrintSheets(
+                host: targetHost,
+                allPages: pages,
+                sheetIndices: oddIndices,
+                settings: snapshotSettings,
+                jobTitle: items.first?.title ?? "EcoPrint",
+                onSuccess: { [weak self] in
+                    self?.duplexPending = DuplexPendingState(
+                        evenSheetIndices: evenIndices,
+                        totalSheets: sheetCount,
+                        settingsSnapshot: snapshotSettings
+                    )
+                }
+            )
+        } else {
+            let allSheetIndices = Array(0..<sheetCount)
+            launchPrintSheets(
+                host: targetHost,
+                allPages: pages,
+                sheetIndices: allSheetIndices,
+                settings: snapshotSettings,
+                jobTitle: items.first?.title ?? "EcoPrint",
+                onSuccess: nil
+            )
+        }
+    }
+
+    func continueManualDuplex() {
+        guard let pending = duplexPending else { return }
+        duplexPending = nil
+        let targetHost = activePrinter?.host ?? manualIP
+        let pages = RasterRenderer.collectSelectedPages(items: items, settings: pending.settingsSnapshot)
+        launchPrintSheets(
+            host: targetHost,
+            allPages: pages,
+            sheetIndices: pending.evenSheetIndices,
+            settings: pending.settingsSnapshot,
+            jobTitle: "Duplex-Back",
+            onSuccess: nil
+        )
+    }
+
+    func cancelPrintJob() {
+        activeSession?.cancel()
+        printTask?.cancel()
+        connectionState = activePrinter != nil ? .connected : .disconnected
+        log(.warn, "Задание печати отменено.")
+    }
+
+    private func launchPrintSheets(
+        host: String,
+        allPages: [SourcePage],
+        sheetIndices: [Int],
+        settings: PrintSettings,
+        jobTitle: String,
+        onSuccess: (() -> Void)?
+    ) {
+        let transportMode = self.transport
+        printTask = Task {
+            let session = PrinterTransport.PrintSession(host: host, transport: transportMode)
+            self.activeSession = session
+            defer { self.activeSession = nil }
+
+            do {
+                connectionState = .printing(progress: 0.02, status: "Подключение к \(host)...")
+                log(.info, "Старт ESC/P-R: \(sheetIndices.count) лист(ов) × \(settings.copies) копий, \(settings.paperSize.shortName), \(settings.quality.shortName) -> \(host)")
+
+                try await session.open()
+                let geometry = ESCPRProtocol.computeGeometry(settings: settings)
+                let startPacket = ESCPRProtocol.buildJobStart(jobName: jobTitle, settings: settings, geometry: geometry)
+                try await session.send(startPacket)
+
+                let totalPhysicalPages = sheetIndices.count * max(1, settings.copies)
+                var currentPhysicalIndex = 0
+
+                for copyIdx in 0..<max(1, settings.copies) {
+                    for (idxInPass, sheetIndex) in sheetIndices.enumerated() {
+                        try Task.checkCancellation()
+                        currentPhysicalIndex += 1
+                        let pagesRemaining = totalPhysicalPages - currentPhysicalIndex
+
+                        try await session.send(ESCPRProtocol.buildPageStart(pageNumber: currentPhysicalIndex))
+
+                        let pageLabel = "Лист \(currentPhysicalIndex) из \(totalPhysicalPages)" + (settings.copies > 1 ? " (копия \(copyIdx + 1))" : "")
+
+                        try await RasterRenderer.encodeSheetBands(
+                            sheetIndex: sheetIndex,
+                            allPages: allPages,
+                            settings: settings,
+                            geometry: geometry,
+                            bandHeight: 512
+                        ) { bandData, bandFraction in
+                            try Task.checkCancellation()
+                            if !bandData.isEmpty {
+                                try await session.send(bandData)
+                            }
+                            let overall = (Double(currentPhysicalIndex - 1) + bandFraction) / Double(max(1, totalPhysicalPages))
+                            await MainActor.run {
+                                self.connectionState = .printing(progress: min(0.98, max(0.03, overall)), status: pageLabel)
+                            }
+                        }
+
+                        try await session.send(ESCPRProtocol.buildPageEnd(pagesRemaining: pagesRemaining))
+                        log(.info, "Отправлен лист \(idxInPass + 1)/\(sheetIndices.count)")
+                    }
+                }
+
+                connectionState = .printing(progress: 0.99, status: "Завершение задания...")
+                try await session.send(ESCPRProtocol.buildJobEnd())
+                try await session.finish(jobName: jobTitle)
+
+                connectionState = .connected
+                if activePrinter == nil {
+                    selectPrinter(DiscoveredPrinter(name: "Epson L3250 (\(host))", host: host, port: transportMode.port, isWiFiDirect: host == PrinterTransport.wifiDirectIP))
+                }
+                log(.ok, "Печать успешно отправлена на Epson L3250!")
+                onSuccess?()
+            } catch is CancellationError {
+                connectionState = activePrinter != nil ? .connected : .disconnected
+            } catch {
+                connectionState = .error(error.localizedDescription)
+                log(.error, error.localizedDescription)
+                presentAlert(
+                    title: "Не удалось напечатать",
+                    message: error.localizedDescription + "\n\nПроверьте подключение к Wi-Fi сети принтера L3250.",
+                    offerSettings: true
+                )
+            }
+        }
+    }
+
+    // MARK: - Maintenance Commands (Nozzle Check & Head Cleaning)
+
+    func runNozzleCheck() {
+        sendMaintenanceCommand(name: "Проверка дюз (NC)", data: ESCPRProtocol.buildNozzleCheck())
+    }
+
+    func runHeadCleaning() {
+        sendMaintenanceCommand(name: "Прочистка головки (CH)", data: ESCPRProtocol.buildHeadCleaning())
+    }
+
+    func printTestPageDirectly() {
+        let testItem = PrintableItem(title: "Тест CMYK L3250", image: RasterRenderer.makeTestPageImage())
+        let host = activePrinter?.host ?? manualIP
+        let pages = [SourcePage.image(RasterRenderer.makeTestPageImage())]
+        var testSettings = PrintSettings.fastDocument
+        testSettings.quality = .standard
+        launchPrintSheets(host: host, allPages: pages, sheetIndices: [0], settings: testSettings, jobTitle: testItem.title, onSuccess: nil)
+    }
+
+    private func sendMaintenanceCommand(name: String, data: Data) {
+        let host = activePrinter?.host ?? manualIP
+        let transportMode = self.transport
+        Task {
+            let session = PrinterTransport.PrintSession(host: host, transport: transportMode)
+            do {
+                connectionState = .printing(progress: 0.4, status: name)
+                log(.info, "Отправка сервисной команды «\(name)» -> \(host)...")
+                try await session.open()
+                try await session.send(data)
+                try await session.finish(jobName: "Service")
+                connectionState = .connected
+                log(.ok, "Команда «\(name)» принята принтером Epson L3250.")
+                presentAlert(title: name, message: "Команда успешно отправлена на Epson L3250. Дождитесь завершения операции на принтере.")
+            } catch {
+                connectionState = .error(error.localizedDescription)
+                log(.error, error.localizedDescription)
+                presentAlert(title: "Ошибка сервиса", message: error.localizedDescription, offerSettings: true)
+            }
+        }
+    }
+
+    // MARK: - Logging & Persistence
+
+    func log(_ level: PrintJobLog.Level, _ message: String) {
+        logs.insert(PrintJobLog(level: level, message: message), at: 0)
+        if logs.count > 120 { logs.removeLast(logs.count - 120) }
+    }
+
+    func clearLogs() {
+        logs.removeAll()
+    }
+
+    func presentAlert(title: String, message: String, offerSettings: Bool = false) {
+        alertTitle = title
+        alertMessage = message
+        showOpenSettingsInAlert = offerSettings
+    }
+
+    private func saveWiFiDirectConfig() {
+        if let data = try? JSONEncoder().encode(wifiDirectConfig) {
+            UserDefaults.standard.set(data, forKey: Keys.wifiConfig)
+        }
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 13. Sources/Views/Components/LiquidGlassHelpers.swift (iOS 27 Liquid Glass UI)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Views/Components/LiquidGlassHelpers.swift"
+import SwiftUI
+
+struct EcoBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: scheme == .dark
+                    ? [Color(red: 0.04, green: 0.07, blue: 0.14), Color(red: 0.06, green: 0.10, blue: 0.18), Color(red: 0.03, green: 0.05, blue: 0.10)]
+                    : [Color(red: 0.92, green: 0.96, blue: 1.00), Color(red: 0.96, green: 0.97, blue: 0.99), Color(red: 0.91, green: 0.95, blue: 0.99)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Circle()
+                .fill(Color.cyan.opacity(scheme == .dark ? 0.16 : 0.18))
+                .frame(width: 340, height: 340)
+                .blur(radius: 90)
+                .offset(x: -130, y: -260)
+
+            Circle()
+                .fill(Color.blue.opacity(scheme == .dark ? 0.18 : 0.14))
+                .frame(width: 380, height: 380)
+                .blur(radius: 100)
+                .offset(x: 150, y: 120)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func ecoGlassCard(cornerRadius: CGFloat = 24, tint: Color? = nil, interactive: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if let tint {
+            if interactive {
+                self.glassEffect(.regular.tint(tint).interactive(), in: shape)
+            } else {
+                self.glassEffect(.regular.tint(tint), in: shape)
+            }
+        } else {
+            if interactive {
+                self.glassEffect(.regular.interactive(), in: shape)
+            } else {
+                self.glassEffect(.regular, in: shape)
+            }
+        }
+    }
+
+    @ViewBuilder
+    func ecoGlassCapsule(tint: Color? = nil, interactive: Bool = false) -> some View {
+        if let tint {
+            if interactive {
+                self.glassEffect(.regular.tint(tint).interactive(), in: Capsule())
+            } else {
+                self.glassEffect(.regular.tint(tint), in: Capsule())
+            }
+        } else {
+            if interactive {
+                self.glassEffect(.regular.interactive(), in: Capsule())
+            } else {
+                self.glassEffect(.regular, in: Capsule())
+            }
+        }
+    }
+}
+
+struct PrinterStatusBadge: View {
+    let state: PrinterConnectionState
+    let isWiFiDirect: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .ecoGlassCapsule(tint: dotColor.opacity(0.20))
+    }
+
+    private var dotColor: Color {
+        switch state {
+        case .connected: return .green
+        case .printing: return .blue
+        case .searching, .connecting: return .orange
+        case .error: return .red
+        case .disconnected: return .secondary
+        }
+    }
+
+    private var label: String {
+        switch state {
+        case .connected: return isWiFiDirect ? "Wi-Fi Direct" : "Готов"
+        case .printing(let p, _): return "Печать \(Int(p * 100))%"
+        case .searching: return "Поиск..."
+        case .connecting: return "Подключение..."
+        case .error: return "Ошибка"
+        case .disconnected: return "Не подключён"
+        }
+    }
+}
+
+struct EcoSectionTitle: View {
+    let title: String
+    let icon: String
+
+    var body: some View {
+        Label(title, systemImage: icon)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 14. Sources/Views/Components/SystemPickers.swift (Scanner, QR Wi-Fi, WebConfig)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Views/Components/SystemPickers.swift"
+import AVFoundation
+import SwiftUI
+import VisionKit
+import WebKit
+
+// MARK: - VisionKit Document Scanner
+
+struct DocumentScannerSheet: UIViewControllerRepresentable {
+    var onComplete: ([UIImage]) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
+        let vc = VNDocumentCameraViewController()
+        vc.delegate = context.coordinator
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: VNDocumentCameraViewController, context: Context) {}
+
+    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+        let parent: DocumentScannerSheet
+        init(_ parent: DocumentScannerSheet) { self.parent = parent }
+
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
+            var imgs: [UIImage] = []
+            for i in 0..<scan.pageCount {
+                imgs.append(scan.imageOfPage(at: i))
+            }
+            parent.onComplete(imgs)
+            parent.dismiss()
+        }
+
+        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+            parent.dismiss()
+        }
+
+        func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
+            parent.dismiss()
+        }
+    }
+}
+
+// MARK: - Wi-Fi Direct QR Code Scanner (scans sheet printed by Epson L3250)
+
+struct QRScannerSheet: View {
+    var onScanned: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                QRCameraRepresentable { code in
+                    onScanned(code)
+                    dismiss()
+                }
+                .ignoresSafeArea()
+
+                VStack {
+                    Spacer()
+                    Text("Наведите камеру на QR-код с листа настроек сети Epson L3250")
+                        .font(.subheadline.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .ecoGlassCapsule()
+                        .padding(.bottom, 40)
+                }
+            }
+            .navigationTitle("QR-код Wi-Fi Direct")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Закрыть") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct QRCameraRepresentable: UIViewControllerRepresentable {
+    var onCode: (String) -> Void
+
+    func makeUIViewController(context: Context) -> QRCameraVC {
+        let vc = QRCameraVC()
+        vc.onCode = onCode
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: QRCameraVC, context: Context) {}
+}
+
+private final class QRCameraVC: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var onCode: ((String) -> Void)?
+    private let session = AVCaptureSession()
+    private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var didScan = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        guard let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input) else { return }
+        session.addInput(input)
+
+        let output = AVCaptureMetadataOutput()
+        guard session.canAddOutput(output) else { return }
+        session.addOutput(output)
+        output.setMetadataObjectsDelegate(self, queue: DispatchQueue.main)
+        output.metadataObjectTypes = [.qr]
+
+        let layer = AVCaptureVideoPreviewLayer(session: session)
+        layer.videoGravity = .resizeAspectFill
+        layer.frame = view.bounds
+        view.layer.addSublayer(layer)
+        self.previewLayer = layer
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.session.startRunning()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        previewLayer?.frame = view.bounds
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        session.stopRunning()
+    }
+
+    func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject], from connection: AVCaptureConnection) {
+        guard !didScan,
+              let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+              let value = obj.stringValue else { return }
+        didScan = true
+        session.stopRunning()
+        onCode?(value)
+    }
+}
+
+// MARK: - Embedded Epson L3250 WebConfig Browser
+
+struct WebConfigSheet: View {
+    let host: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            WebConfigWebView(url: URL(string: "http://\(host)/")!)
+                .navigationTitle("WebConfig \(host)")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Готово") { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+private struct WebConfigWebView: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> WKWebView {
+        let web = WKWebView()
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.allowsCellularAccess = false // Force Wi-Fi so 192.168.223.1 opens without turning off 4G/5G!
+        web.load(req)
+        return web
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+EOF_FILE
+
+# ==============================================================================
+# 15. Sources/Views/ContentView.swift (iOS 27 Native Liquid Glass TabView)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Views/ContentView.swift"
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject private var manager: PrinterManager
+
+    var body: some View {
+        TabView(selection: $manager.selectedTab) {
+            Tab("Главная", systemImage: "printer.fill", value: AppTab.home) {
+                HomeView()
+            }
+
+            Tab("Печать", systemImage: "doc.viewfinder.fill", value: AppTab.studio) {
+                PrintStudioView()
+            }
+            .badge(manager.items.count)
+
+            Tab("Принтер", systemImage: "wifi", value: AppTab.connect) {
+                PrinterConnectView()
+            }
+
+            Tab("Сервис", systemImage: "wrench.and.screwdriver.fill", value: AppTab.maintenance) {
+                MaintenanceView()
+            }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .alert(
+            manager.alertTitle,
+            isPresented: Binding(
+                get: { manager.alertMessage != nil },
+                set: { if !$0 { manager.alertMessage = nil } }
+            )
+        ) {
+            if manager.showOpenSettingsInAlert {
+                Button("Открыть Wi-Fi") {
+                    manager.copyPasswordAndOpenWiFiSettings()
+                    manager.alertMessage = nil
+                }
+            }
+            Button("ОК", role: .cancel) {
+                manager.alertMessage = nil
+            }
+        } message: {
+            Text(manager.alertMessage ?? "")
+        }
+        .sheet(item: $manager.duplexPending) { pending in
+            ManualDuplexSheet(pending: pending)
+                .environmentObject(manager)
+                .presentationDetents([.medium])
+        }
+    }
+}
+
+private struct ManualDuplexSheet: View {
+    @EnvironmentObject private var manager: PrinterManager
+    let pending: DuplexPendingState
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                Image(systemName: "arrow.triangle.2.circlepath.doc.on.clipboard")
+                    .font(.system(size: 52))
+                    .foregroundStyle(.blue)
+
+                Text("Переверните стопку бумаги")
+                    .font(.title2.bold())
+
+                Text("Лицевые (нечётные) страницы напечатаны.\n\n1. Достаньте отпечатанные листы из выходного лотка Epson L3250.\n2. Не меняя порядок листов, переверните стопку чистой стороной к себе и вставьте в задний лоток подачи.\n3. Нажмите «Печатать оборот».")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+
+                Spacer()
+
+                HStack(spacing: 12) {
+                    Button("Отмена") {
+                        manager.duplexPending = nil
+                    }
+                    .buttonStyle(.glass)
+
+                    Button {
+                        manager.continueManualDuplex()
+                    } label: {
+                        Label("Печатать оборот (\(pending.evenSheetIndices.count) л.)", systemImage: "printer.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                }
+                .padding(.horizontal)
+            }
+            .padding(.top, 28)
+            .padding(.bottom, 20)
+            .navigationTitle("Двусторонняя печать L3250")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 16. Sources/Views/HomeView.swift
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Views/HomeView.swift"
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+import VisionKit
+
+struct HomeView: View {
+    @EnvironmentObject private var manager: PrinterManager
+    @State private var photoSelection: [PhotosPickerItem] = []
+    @State private var showFileImporter = false
+    @State private var showScanner = false
+    @State private var showWebSheet = false
+    @State private var webURLInput = ""
+
+    private let allowedTypes: [UTType] = [
+        .pdf, .image, .plainText, .rtf, .html,
+        UTType(filenameExtension: "docx") ?? .data,
+        UTType(filenameExtension: "xlsx") ?? .data,
+        UTType(filenameExtension: "pptx") ?? .data
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                EcoBackdrop()
+
+                ScrollView {
+                    VStack(spacing: 20) {
+                        heroPrinterCard
+                        quickActionsGrid
+                        presetsCard
+                        shareExtensionHint
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
+                }
+            }
+            .navigationTitle("EcoPrint L3250")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await manager.quickDiscoveryAndConnect(silent: false) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+            }
+            .onChange(of: photoSelection) { _, newItems in
+                guard !newItems.isEmpty else { return }
+                let copy = newItems
+                photoSelection = []
+                Task { await manager.addPhotos(from: copy) }
+            }
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: allowedTypes,
+                allowsMultipleSelection: true
+            ) { result in
+                if case .success(let urls) = result {
+                    Task { await manager.importFiles(urls: urls) }
+                }
+            }
+            .sheet(isPresented: $showScanner) {
+                if VNDocumentCameraViewController.isSupported {
+                    DocumentScannerSheet { pages in
+                        manager.importScannedPages(pages)
+                    }
+                } else {
+                    Text("Сканер камеры недоступен на этом устройстве.")
+                        .padding()
+                }
+            }
+            .sheet(isPresented: $showWebSheet) {
+                webPrintSheet
+            }
+        }
+    }
+
+    private var heroPrinterCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Epson EcoTank L3250")
+                        .font(.title3.bold())
+                    Text(printerSubtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                PrinterStatusBadge(
+                    state: manager.connectionState,
+                    isWiFiDirect: manager.activePrinter?.isWiFiDirect == true || manager.isOnWiFiDirectSubnet
+                )
+            }
+
+            if case .printing(let progress, let status) = manager.connectionState {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: progress)
+                        .tint(.blue)
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    Task { await manager.quickDiscoveryAndConnect(silent: false) }
+                } label: {
+                    Label(manager.connectionState.isConnected ? "Перепроверить" : "Найти L3250", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+
+                Button {
+                    manager.selectedTab = .connect
+                } label: {
+                    Label("Wi-Fi Direct", systemImage: "wifi")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+            }
+        }
+        .padding(18)
+        .ecoGlassCard(cornerRadius: 28, tint: manager.connectionState.isConnected ? .blue.opacity(0.10) : nil)
+    }
+
+    private var printerSubtitle: String {
+        if let p = manager.activePrinter {
+            let ms = p.latencyMs.map { " • \($0) мс" } ?? ""
+            return "\(p.host) • \(manager.transport.rawValue)\(ms)"
+        }
+        if manager.isOnWiFiDirectSubnet {
+            return "Сеть Wi-Fi Direct обнаружена (\(manager.currentWiFiIP ?? ""))"
+        }
+        return "Нативный ESC/P-R без AirPrint • Wi-Fi Direct 192.168.223.1"
+    }
+
+    private var quickActionsGrid: some View {
+        VStack(spacing: 12) {
+            EcoSectionTitle(title: "Быстрая печать", icon: "sparkles")
+
+            GlassEffectContainer(spacing: 14) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                    PhotosPicker(selection: $photoSelection, maxSelectionCount: 25, matching: .images) {
+                        actionTile(title: "Фотографии", subtitle: "Пакетно из галереи", icon: "photo.on.rectangle.angled", tint: .blue)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { showFileImporter = true } label: {
+                        actionTile(title: "Файлы", subtitle: "PDF, DOCX, XLSX, TXT", icon: "doc.fill", tint: .indigo)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { showScanner = true } label: {
+                        actionTile(title: "Скан камерой", subtitle: "Копирование на L3250", icon: "camera.viewfinder", tint: .teal)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { manager.importFromClipboard() } label: {
+                        actionTile(title: "Буфер обмена", subtitle: "Фото или текст", icon: "doc.on.clipboard.fill", tint: .cyan)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { showWebSheet = true } label: {
+                        actionTile(title: "Веб-страница", subtitle: "Печать по ссылке", icon: "globe", tint: .purple)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { manager.addTestPageAndOpenStudio() } label: {
+                        actionTile(title: "Тест CMYK", subtitle: "Проверка цвета L3250", icon: "paintpalette.fill", tint: .orange)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func actionTile(title: String, subtitle: String, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: icon)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(tint)
+                .frame(width: 42, height: 42)
+                .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .ecoGlassCard(cornerRadius: 22, interactive: true)
+    }
+
+    private var presetsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            EcoSectionTitle(title: "Быстрые профили Epson L3250", icon: "slider.horizontal.3")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    presetChip("Документ A4", icon: "doc.text", preset: .fastDocument)
+                    presetChip("Ч/Б экономия", icon: "circle.lefthalf.filled", preset: .monoDocument)
+                    presetChip("Фото 10×15 без полей", icon: "photo", preset: .photo10x15)
+                    presetChip("Фото на документы 3×4", icon: "person.crop.rectangle", preset: .idPhotoPreset)
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(16)
+        .ecoGlassCard(cornerRadius: 24)
+    }
+
+    private func presetChip(_ title: String, icon: String, preset: PrintSettings) -> some View {
+        Button {
+            manager.applyPreset(preset, name: title)
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+        }
+        .buttonStyle(.glass)
+    }
+
+    private var shareExtensionHint: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "square.and.arrow.up.circle.fill")
+                .font(.title2)
+                .foregroundStyle(.blue)
+            Text("Печатайте напрямую из Telegram, WhatsApp и Файлов: нажмите «Поделиться» → «Открыть в EcoPrint L3250».")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .ecoGlassCard(cornerRadius: 20)
+    }
+
+    private var webPrintSheet: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                TextField("https://example.com", text: $webURLInput)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    .autocorrectionDisabled()
+                    .padding(14)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+
+                Button {
+                    let target = webURLInput
+                    showWebSheet = false
+                    Task { await manager.importWebURL(target) }
+                } label: {
+                    Label("Подготовить страницу к печати", systemImage: "arrow.down.doc.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+                .disabled(webURLInput.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("Печать веб-страницы")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { showWebSheet = false }
+                }
+            }
+        }
+        .presentationDetents([.height(240)])
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 17. Sources/Views/PrintStudioView.swift (Full L3250 Settings + Live Preview)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Views/PrintStudioView.swift"
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct PrintStudioView: View {
+    @EnvironmentObject private var manager: PrinterManager
+    @State private var photoPickerItems: [PhotosPickerItem] = []
+    @State private var showFileImporter = false
+    @State private var expandedSection: SettingsTab = .paper
+
+    private enum SettingsTab: String, CaseIterable {
+        case paper = "Бумага"
+        case layout = "Макет"
+        case color = "Цвет"
+    }
+
+    private let allowedTypes: [UTType] = [
+        .pdf, .image, .plainText, .rtf, .html,
+        UTType(filenameExtension: "docx") ?? .data,
+        UTType(filenameExtension: "xlsx") ?? .data,
+        UTType(filenameExtension: "pptx") ?? .data
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                EcoBackdrop()
+
+                if manager.items.isEmpty {
+                    emptyStateView
+                } else {
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            livePreviewCard
+                            queueStripCard
+                            settingsCard
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 120)
+                    }
+                    .overlay(alignment: .bottom) {
+                        floatingPrintBar
+                    }
+                }
+            }
+            .navigationTitle("Студия печати")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !manager.items.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Очистить", role: .destructive) {
+                            manager.clearQueue()
+                        }
+                    }
+                }
+            }
+            .onChange(of: photoPickerItems) { _, items in
+                guard !items.isEmpty else { return }
+                let copy = items
+                photoPickerItems = []
+                Task { await manager.addPhotos(from: copy) }
+            }
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: allowedTypes,
+                allowsMultipleSelection: true
+            ) { result in
+                if case .success(let urls) = result {
+                    Task { await manager.importFiles(urls: urls) }
+                }
+            }
+        }
+    }
+
+    private var emptyStateView: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "doc.viewfinder")
+                .font(.system(size: 54))
+                .foregroundStyle(.blue)
+            Text("Очередь печати пуста")
+                .font(.title3.bold())
+            Text("Выберите фотографии или документы, чтобы настроить формат, поля, коллаж и цветокоррекцию.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+
+            HStack(spacing: 12) {
+                PhotosPicker(selection: $photoPickerItems, maxSelectionCount: 25, matching: .images) {
+                    Label("Фото", systemImage: "photo.fill")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.glassProminent)
+
+                Button { showFileImporter = true } label: {
+                    Label("Файлы", systemImage: "folder.fill")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.glass)
+            }
+        }
+        .padding(24)
+        .ecoGlassCard(cornerRadius: 28)
+        .padding(.horizontal, 24)
+    }
+
+    private var livePreviewCard: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.black.opacity(0.06))
+                    .frame(height: 290)
+
+                if let img = manager.previewImage {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: 266)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .shadow(color: .black.opacity(0.22), radius: 10, y: 5)
+                } else {
+                    ProgressView("Рендер листа...")
+                }
+
+                // Floating quick transform pills
+                VStack {
+                    HStack {
+                        Text("\(manager.settings.paperSize.shortName) • \(manager.settings.quality.shortName)")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .ecoGlassCapsule()
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Button {
+                                manager.settings.rotationQuarterTurns = (manager.settings.rotationQuarterTurns + 1) % 4
+                            } label: {
+                                Image(systemName: "rotate.right")
+                                    .font(.caption.weight(.bold))
+                                    .padding(8)
+                            }
+                            .ecoGlassCapsule(interactive: true)
+
+                            Button {
+                                manager.settings.mirrorHorizontal.toggle()
+                            } label: {
+                                Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                                    .font(.caption.weight(.bold))
+                                    .padding(8)
+                            }
+                            .ecoGlassCapsule(tint: manager.settings.mirrorHorizontal ? .blue.opacity(0.25) : nil, interactive: true)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(10)
+            }
+
+            if manager.totalSheetsCount > 1 {
+                HStack {
+                    Button {
+                        manager.previewSheetIndex = max(0, manager.previewSheetIndex - 1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(manager.previewSheetIndex == 0)
+
+                    Spacer()
+                    Text("Лист \(manager.previewSheetIndex + 1) из \(manager.totalSheetsCount)")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+
+                    Button {
+                        manager.previewSheetIndex = min(manager.totalSheetsCount - 1, manager.previewSheetIndex + 1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(manager.previewSheetIndex >= manager.totalSheetsCount - 1)
+                }
+            }
+        }
+        .padding(14)
+        .ecoGlassCard(cornerRadius: 24)
+    }
+
+    private var queueStripCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Документы (\(manager.items.count)) • \(manager.totalSelectedPages) стр.")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                PhotosPicker(selection: $photoPickerItems, maxSelectionCount: 25, matching: .images) {
+                    Label("Фото", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+
+                Button { showFileImporter = true } label: {
+                    Label("Файл", systemImage: "doc.badge.plus")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(manager.items) { item in
+                        ZStack(alignment: .topTrailing) {
+                            VStack(spacing: 4) {
+                                Image(uiImage: item.thumbnail)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 62, height: 74)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                Text(item.pageCount > 1 ? "\(item.pageCount) стр." : item.title)
+                                    .font(.caption2)
+                                    .lineLimit(1)
+                                    .frame(width: 64)
+                            }
+                            Button {
+                                manager.removeItem(item)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.white, .red)
+                            }
+                            .offset(x: 4, y: -4)
+                        }
+                    }
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding(14)
+        .ecoGlassCard(cornerRadius: 22)
+    }
+
+    private var settingsCard: some View {
+        VStack(spacing: 14) {
+            Picker("Раздел настроек", selection: $expandedSection) {
+                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            switch expandedSection {
+            case .paper:
+                paperSettingsSection
+            case .layout:
+                layoutSettingsSection
+            case .color:
+                colorSettingsSection
+            }
+        }
+        .padding(16)
+        .ecoGlassCard(cornerRadius: 24)
+    }
+
+    private var paperSettingsSection: some View {
+        VStack(spacing: 12) {
+            Stepper(value: $manager.settings.copies, in: 1...99) {
+                HStack {
+                    Text("Копии")
+                    Spacer()
+                    Text("\(manager.settings.copies)")
+                        .font(.headline)
+                        .foregroundStyle(.blue)
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Text("Формат бумаги")
+                Spacer()
+                Picker("Формат", selection: $manager.settings.paperSize) {
+                    ForEach(PaperSize.allCases) { size in
+                        Text(size.displayName).tag(size)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            HStack {
+                Text("Тип бумаги")
+                Spacer()
+                Picker("Носитель", selection: $manager.settings.mediaType) {
+                    ForEach(MediaType.allCases) { m in
+                        Text(m.displayName).tag(m)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            HStack {
+                Text("Качество печати")
+                Spacer()
+                Picker("Качество", selection: $manager.settings.quality) {
+                    ForEach(PrintQuality.allCases) { q in
+                        Text(q.displayName).tag(q)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            HStack {
+                Text("Цветность")
+                Spacer()
+                Picker("Цвет", selection: $manager.settings.colorMode) {
+                    ForEach(ColorMode.allCases) { c in
+                        Text(c.displayName).tag(c)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            Divider()
+
+            Toggle("Печать без полей (Borderless)", isOn: $manager.settings.borderless)
+
+            if !manager.settings.borderless {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Поля листа")
+                        Spacer()
+                        Text("\(Int(manager.settings.marginMM)) мм")
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $manager.settings.marginMM, in: 0...20, step: 1)
+                }
+            } else if !manager.settings.paperSize.recommendedBorderlessOnL3250 {
+                Text("Совет для L3250: аппаратная печать без полей поддерживается лучше всего для 10×15, 9×13 и 16:9.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var layoutSettingsSection: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("Раскладка")
+                Spacer()
+                Picker("Раскладка", selection: $manager.settings.layout) {
+                    ForEach(PageLayout.allCases) { l in
+                        Text(l.displayName).tag(l)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            HStack {
+                Text("Ориентация")
+                Spacer()
+                Picker("Ориентация", selection: $manager.settings.orientation) {
+                    ForEach(PaperOrientation.allCases) { o in
+                        Text(o.displayName).tag(o)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            HStack {
+                Text("Масштабирование")
+                Spacer()
+                Picker("Масштаб", selection: $manager.settings.scaleMode) {
+                    ForEach(ScaleMode.allCases) { s in
+                        Text(s.displayName).tag(s)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+
+            Divider()
+
+            Picker("Страницы", selection: $manager.settings.pageRangeMode) {
+                ForEach(PageRangeMode.allCases) { m in
+                    Text(m.displayName).tag(m)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if manager.settings.pageRangeMode == .custom {
+                TextField("Например: 1-3, 5, 8", text: $manager.settings.customPageRange)
+                    .padding(10)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+
+            Toggle("Обратный порядок страниц", isOn: $manager.settings.reverseOrder)
+            Toggle("Двусторонняя печать (мастер L3250)", isOn: $manager.settings.manualDuplex)
+        }
+    }
+
+    private var colorSettingsSection: some View {
+        VStack(spacing: 14) {
+            Toggle("Автоулучшение фото (CoreImage)", isOn: $manager.settings.autoEnhance)
+
+            sliderRow("Яркость", value: $manager.settings.brightness)
+            sliderRow("Контраст", value: $manager.settings.contrast)
+            sliderRow("Насыщенность", value: $manager.settings.saturation)
+
+            Button("Сбросить цветокоррекцию") {
+                manager.settings.brightness = 0
+                manager.settings.contrast = 0
+                manager.settings.saturation = 0
+                manager.settings.autoEnhance = false
+                manager.settings.rotationQuarterTurns = 0
+                manager.settings.mirrorHorizontal = false
+            }
+            .buttonStyle(.glass)
+        }
+    }
+
+    private func sliderRow(_ title: String, value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(String(format: "%+.0f", value.wrappedValue))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: -50...50, step: 1)
+        }
+    }
+
+    private var floatingPrintBar: some View {
+        VStack(spacing: 8) {
+            if case .printing(let progress, let status) = manager.connectionState {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(status)
+                            .font(.subheadline.weight(.semibold))
+                        ProgressView(value: progress)
+                            .tint(.blue)
+                    }
+                    Button("Стоп", role: .destructive) {
+                        manager.cancelPrintJob()
+                    }
+                    .buttonStyle(.glass)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(manager.activePrinter?.name ?? "IP: \(manager.manualIP)")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Text("\(manager.totalSheetsCount) л. × \(manager.settings.copies) • \(manager.settings.paperSize.shortName)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        manager.startPrintJob()
+                    } label: {
+                        Label("Печатать", systemImage: "printer.fill")
+                            .font(.headline)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.glassProminent)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .ecoGlassCard(cornerRadius: 26, tint: .blue.opacity(0.08))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 18. Sources/Views/PrinterConnectView.swift (Wi-Fi Direct L3250 + Auto-Discovery)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Views/PrinterConnectView.swift"
+import SwiftUI
+
+struct PrinterConnectView: View {
+    @EnvironmentObject private var manager: PrinterManager
+    @State private var showQRScanner = false
+    @State private var showGuide = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                EcoBackdrop()
+
+                ScrollView {
+                    VStack(spacing: 18) {
+                        wifiDirectCard
+                        discoveredPrintersCard
+                        manualAndProtocolCard
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
+                }
+            }
+            .navigationTitle("Принтер L3250")
+            .sheet(isPresented: $showQRScanner) {
+                QRScannerSheet { payload in
+                    if let parsed = WiFiDirectConfig.parseQRCode(payload) {
+                        manager.wifiDirectConfig = parsed
+                        manager.log(.ok, "QR распознан: SSID «\(parsed.ssid)»")
+                        manager.connectWiFiDirectOneTap()
+                    } else {
+                        manager.presentAlert(title: "QR не распознан", message: "Отсканируйте именно QR-код подключения Wi-Fi с листа настроек Epson L3250.")
+                    }
+                }
+            }
+        }
+    }
+
+    private var wifiDirectCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                EcoSectionTitle(title: "Wi-Fi Direct (192.168.223.1)", icon: "wifi.router.fill")
+                if manager.isOnWiFiDirectSubnet {
+                    Text("Активно")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .ecoGlassCapsule(tint: .green.opacity(0.20))
+                }
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .foregroundStyle(.blue)
+                Text("4G/5G отключать не нужно: все сокеты печати привязаны напрямую к Wi-Fi интерфейсу iPhone.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(10)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+
+            VStack(spacing: 10) {
+                TextField("SSID (DIRECT-xxxx-L3250 Series)", text: $manager.wifiDirectConfig.ssid)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(12)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+
+                HStack {
+                    TextField("Пароль Wi-Fi Direct (8 цифр)", text: $manager.wifiDirectConfig.password)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        showQRScanner = true
+                    } label: {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.title3)
+                    }
+                }
+                .padding(12)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    manager.connectWiFiDirectOneTap()
+                } label: {
+                    Label("Подключиться", systemImage: "bolt.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+
+                Button {
+                    manager.copyPasswordAndOpenWiFiSettings()
+                } label: {
+                    Label("Настройки Wi-Fi", systemImage: "gear")
+                }
+                .buttonStyle(.glass)
+            }
+
+            DisclosureGroup("Как узнать пароль Wi-Fi Direct на Epson L3250", isExpanded: $showGuide) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("1. Включите принтер и положите лист A4 в задний лоток.")
+                    Text("2. Если индикатор Wi-Fi Direct не горит — одновременно нажмите и удерживайте кнопки Wi-Fi и «i» (~3 сек).")
+                    Text("3. Чтобы распечатать лист с паролем и QR-кодом — удерживайте кнопку «i» 7 секунд.")
+                    Text("4. Отсканируйте QR-код кнопкой выше или введите SSID и пароль. После подключения к сети принтера адрес всегда 192.168.223.1.")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 6)
+            }
+            .font(.subheadline.weight(.medium))
+        }
+        .padding(16)
+        .ecoGlassCard(cornerRadius: 24)
+    }
+
+    private var discoveredPrintersCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                EcoSectionTitle(title: "Найденные принтеры", icon: "magnifyingglass")
+                Button {
+                    Task { await manager.quickDiscoveryAndConnect(silent: false) }
+                } label: {
+                    if case .searching = manager.connectionState {
+                        ProgressView()
+                    } else {
+                        Text("Сканировать")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+                .buttonStyle(.glass)
+            }
+
+            if manager.discoveredPrinters.isEmpty {
+                Text("Принтеры пока не обнаружены. Подключитесь к сети Wi-Fi Direct принтера или к домашнему Wi-Fi роутеру и нажмите «Сканировать».")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(manager.discoveredPrinters) { printer in
+                    Button {
+                        manager.selectPrinter(printer)
+                    } label: {
+                        HStack {
+                            Image(systemName: printer.isWiFiDirect ? "wifi.router" : "printer.fill")
+                                .font(.title3)
+                                .foregroundStyle(.blue)
+                                .frame(width: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(printer.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("\(printer.host) • \(printer.source)" + (printer.latencyMs.map { " • \($0) мс" } ?? ""))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if manager.activePrinter?.host == printer.host {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                        .padding(12)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .ecoGlassCard(cornerRadius: 24)
+    }
+
+    private var manualAndProtocolCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            EcoSectionTitle(title: "IP и протокол печати", icon: "network")
+
+            HStack(spacing: 10) {
+                TextField("192.168.223.1", text: $manager.manualIP)
+                    .keyboardType(.numbersAndPunctuation)
+                    .autocorrectionDisabled()
+                    .padding(12)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+
+                Button("Подключить") {
+                    Task { await manager.connectManually(ip: manager.manualIP) }
+                }
+                .buttonStyle(.glassProminent)
+            }
+
+            Picker("Транспорт", selection: $manager.transport) {
+                ForEach(ConnectionTransport.allCases) { t in
+                    Text(t.rawValue).tag(t)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if let ip = manager.currentWiFiIP {
+                Text("Текущий Wi-Fi IP iPhone: \(ip)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .ecoGlassCard(cornerRadius: 24)
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# 19. Sources/Views/MaintenanceView.swift (Nozzle Check, Head Clean, WebConfig, Logs)
+# ==============================================================================
+cat << 'EOF_FILE' > "$ROOT/Sources/Views/MaintenanceView.swift"
+import SwiftUI
+
+struct MaintenanceView: View {
+    @EnvironmentObject private var manager: PrinterManager
+    @State private var showWebConfig = false
+    @State private var confirmCleaning = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                EcoBackdrop()
+
+                ScrollView {
+                    VStack(spacing: 18) {
+                        serviceToolsCard
+                        logsCard
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
+                }
+            }
+            .navigationTitle("Сервис L3250")
+            .sheet(isPresented: $showWebConfig) {
+                WebConfigSheet(host: manager.activePrinter?.host ?? manager.manualIP)
+            }
+            .confirmationDialog(
+                "Запустить прочистку печатающей головки Epson L3250?",
+                isPresented: $confirmCleaning,
+                titleVisibility: .visible
+            ) {
+                Button("Запустить прочистку (CH)") {
+                    manager.runHeadCleaning()
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Операция расходует немного чернил и занимает ~1–2 минуты. Не выключайте принтер во время прочистки.")
+            }
+        }
+    }
+
+    private var serviceToolsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            EcoSectionTitle(title: "Обслуживание EcoTank L3250", icon: "wrench.and.screwdriver.fill")
+
+            serviceRow(
+                title: "Проверка дюз (Nozzle Check)",
+                subtitle: "Нативная команда ESC/P REMOTE1 `NC`",
+                icon: "waveform.path.ecg",
+                tint: .blue
+            ) {
+                manager.runNozzleCheck()
+            }
+
+            serviceRow(
+                title: "Прочистка головки (Head Cleaning)",
+                subtitle: "Нативная команда ESC/P REMOTE1 `CH`",
+                icon: "drop.triangle.fill",
+                tint: .cyan
+            ) {
+                confirmCleaning = true
+            }
+
+            serviceRow(
+                title: "Тестовая страница CMYK",
+                subtitle: "Проверка цветных каналов и чёткости",
+                icon: "paintpalette.fill",
+                tint: .orange
+            ) {
+                manager.printTestPageDirectly()
+            }
+
+            serviceRow(
+                title: "WebConfig принтера (браузер)",
+                subtitle: "Статус, прошивка, Wi-Fi настройки (\(manager.activePrinter?.host ?? manager.manualIP))",
+                icon: "safari.fill",
+                tint: .indigo
+            ) {
+                showWebConfig = true
+            }
+        }
+        .padding(16)
+        .ecoGlassCard(cornerRadius: 24)
+    }
+
+    private func serviceRow(title: String, subtitle: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundStyle(tint)
+                    .frame(width: 40, height: 40)
+                    .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var logsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                EcoSectionTitle(title: "Журнал протокола", icon: "terminal.fill")
+                Button {
+                    let dump = manager.logs.map { "[\($0.timestamp.formatted(date: .omitted, time: .standard))] [\($0.level.rawValue)] \($0.message)" }.joined(separator: "\n")
+                    UIPasteboard.general.string = dump
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.glass)
+
+                Button {
+                    manager.clearLogs()
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.glass)
+            }
+
+            if manager.logs.isEmpty {
+                Text("Журнал пуст.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(manager.logs.prefix(40)) { entry in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(entry.level.rawValue)
+                                .font(.caption2.monospaced().bold())
+                                .foregroundStyle(logColor(entry.level))
+                                .frame(width: 34, alignment: .leading)
+                            Text(entry.message)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(12)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .padding(16)
+        .ecoGlassCard(cornerRadius: 24)
+    }
+
+    private func logColor(_ level: PrintJobLog.Level) -> Color {
+        switch level {
+        case .ok: return .green
+        case .warn: return .orange
+        case .error: return .red
+        case .info: return .blue
+        }
+    }
+}
+EOF_FILE
+
+# ==============================================================================
+# Package ZIP archive (pure system zip / PowerShell fallback — ZERO Python!)
+# ==============================================================================
+rm -f "$ZIP_TARGET"
+if command -v zip >/dev/null 2>&1; then
+  if [ "$IN_REPO" -eq 1 ]; then
+    zip -r -9 "$ZIP_TARGET" .github project.yml .gitignore Scripts Sources >/dev/null
+  else
+    zip -r -9 "$ZIP_TARGET" "$ROOT" >/dev/null
+  fi
+elif command -v powershell.exe >/dev/null 2>&1; then
+  if [ "$IN_REPO" -eq 1 ]; then
+    powershell.exe -NoProfile -Command "Compress-Archive -Path '.github','project.yml','.gitignore','Scripts','Sources' -DestinationPath '$ZIP_TARGET' -Force"
+  else
+    powershell.exe -NoProfile -Command "Compress-Archive -Path '$ROOT' -DestinationPath '$ZIP_TARGET' -Force"
+  fi
+elif command -v tar >/dev/null 2>&1; then
+  tar -a -cf "$ZIP_TARGET" $([ "$IN_REPO" -eq 1 ] && echo ".github project.yml .gitignore Scripts Sources" || echo "$ROOT") 2>/dev/null || true
+fi
+
+echo ""
+echo "=================================================================="
+echo "Готово! Созданы все 19 файлов проекта EcoPrint L3250 (iOS 27)."
+if [ -f "$ZIP_TARGET" ]; then
+  echo "ZIP-архив создан: $ZIP_TARGET ($(du -h "$ZIP_TARGET" | awk '{print $1}'))"
+fi
+echo ""
+if [ "$IN_REPO" -eq 1 ]; then
+  echo "Для запуска сборки .ipa на GitHub Actions выполните:"
+  echo "  git add . && git commit -m \"EcoPrint L3250 iOS 27\" && git push"
+else
+  echo "Папка проекта: ./$ROOT"
+  echo "Архив проекта: ./$ZIP_TARGET"
+fi
+echo "=================================================================="

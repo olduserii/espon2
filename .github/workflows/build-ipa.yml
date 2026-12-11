@@ -1,0 +1,56 @@
+name: Build EcoPrint L3250 IPA (iOS 27)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & SDK version
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Generate AppIcon & Asset Catalog
+        run: swift Scripts/generate_icon.swift
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Unsigned iOS App (iOS 27 SDK)
+        run: |
+          xcodebuild \
+            -project EcoPrintL3250.xcodeproj \
+            -scheme EcoPrintL3250 \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/EcoPrintL3250.app build/ipa/Payload/
+          cd build/ipa
+          zip -r -9 ../../EcoPrintL3250-iOS27.ipa Payload
+          ls -lh ../../EcoPrintL3250-iOS27.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: EcoPrintL3250-iOS27-IPA
+          path: EcoPrintL3250-iOS27.ipa
+          retention-days: 30
